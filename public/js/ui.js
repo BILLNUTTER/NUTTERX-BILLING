@@ -79,17 +79,18 @@ function modal(title, fields, submitLabel, onSubmit) {
 function packageFields(p = {}, extra = []) {
   return [
     ...extra,
+    ...(p._id ? [] : [{ name: 'type', label: 'Package for', value: p.type || 'hotspot', wide: true, options: [['hotspot', 'Hotspot (WiFi captive portal)'], ['pppoe', 'PPPoE (home, fixed wire)']] }]),
     { name: 'name', label: 'Package name', value: p.name, maxlength: 40, required: true },
     { name: 'price', label: 'Price (0 = free)', type: 'number', value: p.price ?? 0, min: 0, step: 'any', required: true },
     { name: 'durationValue', label: 'Duration', type: 'number', value: p.durationValue ?? 1, min: 1, required: true },
-    { name: 'durationUnit', label: 'Unit', value: p.durationUnit || 'hours', options: ['minutes', 'hours', 'days', 'weeks', 'months'].map((u) => [u, u]) },
+    { name: 'durationUnit', label: 'Unit', value: p.durationUnit || (p.type === 'pppoe' ? 'months' : 'hours'), options: ['minutes', 'hours', 'days', 'weeks', 'months'].map((u) => [u, u]) },
     { name: 'downMbps', label: 'Download limit (Mbps)', type: 'number', value: p.downMbps ?? 0, min: 0, step: 'any', hint: '0 = no limit' },
     { name: 'upMbps', label: 'Upload limit (Mbps)', type: 'number', value: p.upMbps ?? 0, min: 0, step: 'any', hint: '0 = no limit' },
     { name: 'cooldownMinutes', label: 'Free packages: wait before reuse (minutes)', type: 'number', value: p.cooldownMinutes ?? 0, min: 0, wide: true, hint: '0 = a device can use it again straight away' },
-    { name: 'active', label: 'Show on the captive portal', type: 'checkbox', value: p.active ?? true, wide: true },
+    { name: 'active', label: 'Active (hotspot packages are shown on the captive portal)', type: 'checkbox', value: p.active ?? true, wide: true },
   ];
 }
 const packageCells = (p, currency) => [
-  `<b>${esc(p.name)}</b>`, p.price ? esc(money(p.price, currency)) : badge('Free', 'on'),
-  esc(duration(p.durationValue, p.durationUnit)), esc(speed(p.downMbps, p.upMbps)), p.active ? badge('visible', 'on') : badge('hidden'),
+  `<b>${esc(p.name)}</b>`, badge(p.type === 'pppoe' ? 'PPPoE' : 'Hotspot'), p.price ? esc(money(p.price, currency)) : badge('Free', 'on'),
+  esc(duration(p.durationValue, p.durationUnit)), esc(speed(p.downMbps, p.upMbps)), p.active ? badge('active', 'on') : badge('hidden'),
 ];

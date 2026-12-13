@@ -5,54 +5,14 @@ const { publicUrl } = require('./config');
 const host = new URL(publicUrl).hostname;
 const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
 
+const PORT_NAME = /^[A-Za-z0-9_.+ -]{1,40}$/;
+
 const installCommand = (router) =>
   `/tool fetch url="${publicUrl}/api/router/setup/${router.token}" dst-path=nutterx.rsc; :delay 3s; /import nutterx.rsc`;
 
+// The link script only connects the router to the server. Ports are chosen later in the dashboard.
 function setupScript(router) {
-  const port = router.hotspotPort;
-  const newHotspot = port ? `
-# --- Create a separate hotspot network on ${port} ---
-:if ([:len [/interface find name="${port}"]] = 0) do={ :error "NUTTERX: interface ${port} not found on this router" }
-:if ([:len [/interface bridge find name="nx-hotspot"]] = 0) do={ /interface bridge add name=nx-hotspot comment=nutterx }
-/interface bridge port remove [find interface="${port}"]
-/interface bridge port add bridge=nx-hotspot interface="${port}" comment=nutterx
-:if ([:len [/ip address find interface="nx-hotspot"]] = 0) do={ /ip address add address=10.5.50.1/24 interface=nx-hotspot comment=nutterx }
-:if ([:len [/ip pool find name="nx-pool"]] = 0) do={ /ip pool add name=nx-pool ranges=10.5.50.10-10.5.50.250 }
-:if ([:len [/ip dhcp-server find name="nx-dhcp"]] = 0) do={ /ip dhcp-server add name=nx-dhcp interface=nx-hotspot address-pool=nx-pool disabled=no }
-:if ([:len [/ip dhcp-server network find address="10.5.50.0/24"]] = 0) do={ /ip dhcp-server network add address=10.5.50.0/24 gateway=10.5.50.1 dns-server=10.5.50.1 }
-/ip dns set allow-remote-requests=yes
-:if ([:len [/ip firewall nat find comment="nutterx-nat"]] = 0) do={ /ip firewall nat add chain=srcnat src-address=10.5.50.0/24 action=masquerade comment="nutterx-nat" }
-:if ([:len [/ip hotspot profile find name="nx-profile"]] = 0) do={ /ip hotspot profile add name=nx-profile hotspot-address=10.5.50.1 login-by=http-chap,http-pap }
-:if ([:len [/ip hotspot find name="nx-server"]] = 0) do={ /ip hotspot add name=nx-server interface=nx-hotspot address-pool=nx-pool profile=nx-profile disabled=no }
-:delay 3s
-` : '';
-
-  const wall = isIp
-    ? `/ip hotspot walled-garden ip add action=accept dst-address=${host} comment=nutterx`
-    : `/ip hotspot walled-garden add dst-host="${host}" comment=nutterx
-/ip hotspot walled-garden ip add action=accept dst-host="${host}" comment=nutterx`;
-
-  return `# NUTTERX BILLING SYSTEM - router setup
-:log info "NUTTERX setup started"
-${newHotspot}
-:if ([:len [/ip hotspot find]] = 0) do={ :error "NUTTERX: no hotspot on this router. Choose a hotspot port in the billing system." }
-
-# --- Speed limits need FastTrack off ---
-/ip firewall filter disable [find action=fasttrack-connection dynamic=no]
-
-# --- Allow the billing server before login ---
-/ip hotspot walled-garden remove [find comment="nutterx"]
-/ip hotspot walled-garden ip remove [find comment="nutterx"]
-${wall}
-
-# --- Send hotspot users to the NUTTERX captive portal ---
-{
-:local profile [/ip hotspot get ${port ? '[find name="nx-server"]' : '[:pick [/ip hotspot find] 0]'} profile]
-:local dir [/ip hotspot profile get [find name=$profile] html-directory]
-/tool fetch url="${publicUrl}/api/router/login-page/${router.token}" dst-path="$dir/login.html"
-}
-
-# --- Check the billing server for work every 5 seconds ---
+  return `# NUTTERX BILLING SYSTEM - link router
 /system scheduler remove [find name="nutterx-poll"]
 /system script remove [find name="nutterx-poll"]
 /system script add name=nutterx-poll source={
@@ -62,8 +22,119 @@ ${wall}
   } on-error={}
 }
 /system scheduler add name=nutterx-poll interval=5s on-event="/system script run nutterx-poll"
-:log info "NUTTERX setup finished"
-:put "NUTTERX BILLING SYSTEM linked successfully"
+:log info "NUTTERX router linked"
+:put "NUTTERX linked. Go back to the billing system to choose your ports."
+`;
+}
+
+// Asks the router to describe its ports and who is signed in
+const reportScript = (router) => `:do {
+:local d ""
+:foreach i in=[/interface find] do={
+  :local n [/interface get $i name]
+  :local b ""
+  :local p [/interface bridge port find interface=$n]
+  :if ([:len $p] > 0) do={ :set b [/interface bridge port get [:pick $p 0] bridge] }
+  :set d ($d . "P|" . $n . "|" . [/interface get $i type] . "|" . $b . "|" . [/interface get $i running] . "\\n")
+}
+:foreach c in=[/ip dhcp-client find] do={ :set d ($d . "W|" . [/ip dhcp-client get $c interface] . "\\n") }
+:foreach c in=[/interface pppoe-client find] do={ :set d ($d . "W|" . [/interface pppoe-client get $c interface] . "\\n") }
+:do { :foreach m in=[/interface list member find where list="WAN"] do={ :set d ($d . "W|" . [/interface list member get $m interface] . "\\n") } } on-error={}
+:foreach a in=[/ppp active find] do={ :set d ($d . "A|" . [/ppp active get $a name] . "\\n") }
+:set d ($d . "I|" . [/system resource get version] . "|" . [/system resource get board-name] . "|" . [/system resource get uptime] . "|" . [/system resource get cpu-load] . "\\n")
+/tool fetch url="${publicUrl}/api/router/report/${router.token}" http-method=post http-data=$d output=none
+} on-error={}
+`;
+
+const PPP_POOL = `:if ([:len [/ip pool find name="nx-ppp-pool"]] = 0) do={ /ip pool add name=nx-ppp-pool ranges=10.20.0.10-10.20.3.250 }`;
+const NO_FASTTRACK = `/ip firewall filter disable [find action=fasttrack-connection dynamic=no]`;
+
+// Full port setup, downloaded and imported by the router. Safe to run again.
+function applyScript(router, command) {
+  const ack = (ok) => `/tool fetch url="${publicUrl}/api/router/ack/${router.token}/${command._id}/${ok}" output=none`;
+  const wan = new Set(router.interfaces.filter((i) => i.wan).map((i) => i.name));
+  const ports = router.ports.filter((p) => PORT_NAME.test(p.name) && !wan.has(p.name));
+  const hotspot = ports.filter((p) => p.hotspot);
+  const pppoeOnly = ports.filter((p) => p.pppoe && !p.hotspot);
+  const pppoeShared = ports.some((p) => p.pppoe && p.hotspot);
+  const chosen = new Set([...hotspot, ...pppoeOnly].map((p) => p.name));
+  const opened = router.interfaces.map((i) => i.name).filter((n) => PORT_NAME.test(n) && !chosen.has(n));
+
+  // never move the port the billing server is plugged into
+  const findServer = isIp ? `
+:do { /ping ${host} count=1 } on-error={}
+:do {
+  :local mac [/ip arp get [:pick [/ip arp find address=${host}] 0] mac-address]
+  :set srv [/interface bridge host get [:pick [/interface bridge host find mac-address=$mac] 0] on-interface]
+} on-error={ :do { :set srv [/ip arp get [:pick [/ip arp find address=${host}] 0] interface] } on-error={} }` : '';
+
+  const move = (name, bridge) => `:if ($srv != "${name}") do={
+  :if ([:len [/interface bridge port find interface="${name}" bridge="${bridge}"]] = 0) do={
+    /interface bridge port remove [find interface="${name}"]
+    /interface bridge port add bridge=${bridge} interface="${name}" comment=nutterx
+  }
+  /interface enable [find name="${name}"]
+}`;
+
+  // unticked ports that we had taken go back to the normal network
+  const release = opened.map((name) => `:foreach p in=[/interface bridge port find interface="${name}"] do={
+  :local b [/interface bridge port get $p bridge]
+  :if ($b = "nx-hotspot" || $b = "nx-pppoe") do={
+    /interface bridge port remove $p
+    :if ($lan != "") do={ /interface bridge port add bridge=$lan interface="${name}" }
+  }
+}`).join('\n');
+
+  const wall = isIp
+    ? `/ip hotspot walled-garden ip add action=accept dst-address=${host} comment=nutterx`
+    : `/ip hotspot walled-garden add dst-host="${host}" comment=nutterx
+/ip hotspot walled-garden ip add action=accept dst-host="${host}" comment=nutterx`;
+
+  const hotspotPart = hotspot.length ? `
+# --- Hotspot with captive portal ---
+:if ([:len [/interface bridge find name="nx-hotspot"]] = 0) do={ /interface bridge add name=nx-hotspot comment=nutterx }
+${hotspot.map((p) => move(p.name, 'nx-hotspot')).join('\n')}
+:if ([:len [/ip address find interface="nx-hotspot"]] = 0) do={ /ip address add address=10.5.50.1/24 interface=nx-hotspot comment=nutterx }
+:if ([:len [/ip pool find name="nx-pool"]] = 0) do={ /ip pool add name=nx-pool ranges=10.5.50.10-10.5.50.250 }
+:if ([:len [/ip dhcp-server find name="nx-dhcp"]] = 0) do={ /ip dhcp-server add name=nx-dhcp interface=nx-hotspot address-pool=nx-pool disabled=no }
+:if ([:len [/ip dhcp-server network find address="10.5.50.0/24"]] = 0) do={ /ip dhcp-server network add address=10.5.50.0/24 gateway=10.5.50.1 dns-server=10.5.50.1 }
+/ip dns set allow-remote-requests=yes
+:if ([:len [/ip firewall nat find comment="nutterx-nat"]] = 0) do={ /ip firewall nat add chain=srcnat src-address=10.5.50.0/24 action=masquerade comment="nutterx-nat" }
+:if ([:len [/ip hotspot profile find name="nx-profile"]] = 0) do={ /ip hotspot profile add name=nx-profile hotspot-address=10.5.50.1 login-by=http-chap,http-pap }
+:if ([:len [/ip hotspot find name="nx-server"]] = 0) do={ /ip hotspot add name=nx-server interface=nx-hotspot address-pool=nx-pool profile=nx-profile disabled=no }
+:delay 3s
+/ip hotspot walled-garden remove [find comment="nutterx"]
+/ip hotspot walled-garden ip remove [find comment="nutterx"]
+${wall}
+:local dir [/ip hotspot profile get [find name=[/ip hotspot get [find name="nx-server"] profile]] html-directory]
+/tool fetch url="${publicUrl}/api/router/login-page/${router.token}" dst-path="$dir/login.html"` : '';
+
+  const servers = [pppoeOnly.length && 'nx-pppoe', pppoeShared && 'nx-hotspot'].filter(Boolean);
+  const pppoePart = `
+# --- PPPoE for fixed-line customers ---
+/interface pppoe-server server remove [find comment="nutterx"]
+${pppoeOnly.length ? `:if ([:len [/interface bridge find name="nx-pppoe"]] = 0) do={ /interface bridge add name=nx-pppoe comment=nutterx }
+${pppoeOnly.map((p) => move(p.name, 'nx-pppoe')).join('\n')}` : ''}
+${servers.length ? `${PPP_POOL}
+:if ([:len [/ip firewall nat find comment="nutterx-ppp-nat"]] = 0) do={ /ip firewall nat add chain=srcnat src-address=10.20.0.0/22 action=masquerade comment="nutterx-ppp-nat" }
+${servers.map((bridge) => `/interface pppoe-server server add service-name=${bridge} interface=${bridge} authentication=pap,chap,mschap2 one-session-per-host=yes disabled=no comment=nutterx`).join('\n')}` : ''}`;
+
+  return `# NUTTERX BILLING SYSTEM - port setup
+:do {
+:local srv ""
+:local lan ""
+:foreach b in=[/interface bridge find] do={
+  :local n [/interface bridge get $b name]
+  :if (($n != "nx-hotspot") && ($n != "nx-pppoe") && (($lan = "") || ($n = "bridge"))) do={ :set lan $n }
+}
+${findServer}
+${NO_FASTTRACK}
+${release}
+${hotspotPart}
+${pppoePart}
+:delay 3s
+${ack(1)}
+} on-error={ ${ack(0)} }
 `;
 }
 
@@ -84,9 +155,41 @@ const remove = (name) =>
   /ip hotspot user remove [find name="${name}"]
   /system scheduler remove [find name="${name}"]`;
 
-// session fields are validated before they are stored, so they are safe to place in a script
-function commandScript(router, command, session) {
+// session and client fields are validated before they are stored, so they are safe to place in a script
+const rateLimit = (up, down) => {
+  const kbps = (v) => (v ? `${Math.round(v * 1000)}k` : '0'); // whole numbers only for RouterOS
+  return up > 0 || down > 0 ? `${kbps(up)}/${kbps(down)}` : '';
+};
+const wrap = (router, command, body) => {
   const ack = (ok) => `/tool fetch url="${publicUrl}/api/router/ack/${router.token}/${command._id}/${ok}" output=none`;
+  return `:do {
+  ${body}
+  ${ack(1)}
+} on-error={ ${ack(0)} }
+`;
+};
+
+// The router downloads the port setup as a file because it is too long to send in a poll
+const applyCommand = (router, command) =>
+  `/tool fetch url="${publicUrl}/api/router/apply/${router.token}/${command._id}" dst-path=nutterx-apply.rsc
+:delay 2s
+/import nutterx-apply.rsc
+`;
+
+function pppScript(router, command, client, pkg) {
+  const u = client ? client.username : command.username;
+  const drop = `/ppp active remove [find name="${u}"]`;
+  if (!client || !pkg) return wrap(router, command, `/ppp secret remove [find name="${u}" comment="nutterx"]\n  ${drop}`);
+  const profile = `nx-ppp-${String(pkg._id).slice(-8)}`;
+  return wrap(router, command, `${PPP_POOL}
+  :if ([:len [/ppp profile find name="${profile}"]] = 0) do={ /ppp profile add name="${profile}" }
+  /ppp profile set [find name="${profile}"] local-address=10.20.0.1 remote-address=nx-ppp-pool dns-server=8.8.8.8,1.1.1.1 only-one=yes rate-limit="${rateLimit(pkg.upMbps, pkg.downMbps)}"
+  /ppp secret remove [find name="${u}" comment="nutterx"]
+  /ppp secret add name="${u}" password="${client.password}" service=pppoe profile="${profile}" disabled=${client.live ? 'no' : 'yes'} comment=nutterx
+  ${drop}`);
+}
+
+function commandScript(router, command, session) {
   const u = session.username;
   let body = remove(u);
 
@@ -95,15 +198,12 @@ function commandScript(router, command, session) {
     const secs = session.expiresAt
       ? Math.max(1, Math.round((session.expiresAt - Date.now()) / 1000))
       : session.minutes * 60;
-    const limited = session.downMbps > 0 || session.upMbps > 0;
-    // MikroTik writes limits as upload/download; 0 means no limit
-    const kbps = (v) => (v ? `${Math.round(v * 1000)}k` : '0'); // whole numbers only for RouterOS
-    const rate = limited ? `${kbps(session.upMbps)}/${kbps(session.downMbps)}` : '';
+    const rate = rateLimit(session.upMbps, session.downMbps);
     const profile = `nx-${session.upMbps || 0}-${session.downMbps || 0}`.replace(/\./g, '_');
     // the router removes the user itself when time is up, even if the server is unreachable
     const onExpire = remove(u).split('\n').map((l) => l.trim().replace(/"/g, '\\"')).join('; ');
     body += `
-  ${limited ? '/ip firewall filter disable [find action=fasttrack-connection dynamic=no]' : ''}
+  ${rate ? NO_FASTTRACK : ''}
   :if ([:len [/ip hotspot user profile find name="${profile}"]] = 0) do={ /ip hotspot user profile add name="${profile}" }
   /ip hotspot user profile set [find name="${profile}"] rate-limit="${rate}"
   /ip hotspot user add name="${u}" password="${session.password}" profile="${profile}" limit-uptime=${secs}s comment=nutterx
@@ -111,11 +211,7 @@ function commandScript(router, command, session) {
   /system scheduler add name="${u}" interval=${secs}s on-event="${onExpire}"`;
   }
 
-  return `:do {
-  ${body}
-  ${ack(1)}
-} on-error={ ${ack(0)} }
-`;
+  return wrap(router, command, body);
 }
 
-module.exports = { installCommand, setupScript, loginPage, commandScript };
+module.exports = { installCommand, setupScript, loginPage, commandScript, applyScript, applyCommand, reportScript, pppScript, PORT_NAME };

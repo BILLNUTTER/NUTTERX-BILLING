@@ -70,7 +70,7 @@ const staffViews = (call, reload) => {
       async render() {
         const data = await call('/packages');
         ({ packages, isps: ispNames } = data);
-        return panel('All packages', table(['ISP', 'Name', 'Price', 'Duration', 'Speed', 'Portal', ''], packages.map((p) => [
+        return panel('All packages', table(['ISP', 'Name', 'Type', 'Price', 'Duration', 'Speed', 'Status', ''], packages.map((p) => [
           esc(p.ispName), ...packageCells(p, ''), actionButton('Edit', 'edit', { id: p._id }) + actionButton('Delete', 'remove', { id: p._id }, true),
         ]), 'No packages yet.'), `<span>${searchBox}</span><button data-do="add">New package</button>`);
       },
@@ -84,8 +84,8 @@ const staffViews = (call, reload) => {
       group: 'Monitor', title: 'Routers', icon: 'router', live: true,
       async render() {
         const { routers } = await call('/routers');
-        return panel('All routers', table(['ISP', 'Router', 'Hotspot port', 'Status', 'Last seen'], routers.map((r) => [
-          esc(r.ispName), esc(r.name), esc(r.hotspotPort || 'existing'), r.online ? badge('online', 'on') : badge('offline', 'off'), when(r.lastSeen),
+        return panel('All routers', table(['ISP', 'Router', 'Model', 'Billing ports', 'Status', 'Last seen'], routers.map((r) => [
+          esc(r.ispName), esc(r.name), esc(r.board || '-'), esc(r.ports.map((p) => p.name).join(', ') || '-'), r.online ? badge('online', 'on') : badge('offline', 'off'), when(r.lastSeen),
         ]), 'No routers yet. ISPs add them from their dashboard.'), searchBox);
       },
     },

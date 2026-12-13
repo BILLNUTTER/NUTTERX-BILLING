@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { Session, Command, Voucher } = require('./models');
+const { Session, Command, Voucher, Client } = require('./models');
 
 const ONLINE_MS = 30000;
 const isOnline = (router) => !!router.lastSeen && Date.now() - router.lastSeen.getTime() < ONLINE_MS;
@@ -29,6 +29,15 @@ async function disconnect(session, status = 'disconnected') {
   await Command.create({ router: session.router, session: session._id, type: 'disconnect' });
 }
 
+// Tell the router what a PPPoE login should look like now
+async function syncClient(client) {
+  client.live = !client.suspended && client.expiresAt > new Date();
+  client.sync = 'pending';
+  await client.save();
+  await Command.deleteMany({ client: client._id });
+  await Command.create({ router: client.router, client: client._id, type: 'ppp' });
+}
+
 // Close sessions whose time is over, and requests no router ever picked up
 async function sweep() {
   const over = await Session.find({ status: 'active', expiresAt: { $lte: new Date() } });
@@ -36,6 +45,8 @@ async function sweep() {
 
   const stale = await Session.find({ status: 'pending', createdAt: { $lte: new Date(Date.now() - 120000) } });
   for (const s of stale) await disconnect(s, 'failed');
+
+  for (const c of await Client.find({ live: true, expiresAt: { $lte: new Date() } })) await syncClient(c);
 }
 
-module.exports = { connect, disconnect, sweep, isOnline, OPEN };
+module.exports = { connect, disconnect, syncClient, sweep, isOnline, OPEN };

@@ -4,9 +4,9 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const os = require('os');
 const config = require('../config');
-const { Isp, Package, Voucher, Router, Session, Command, Log } = require('../models');
+const { Isp, Package, Voucher, Router, Session, Client, Command, Log } = require('../models');
 const { sign, requireRole, safeEqual, loginLimit } = require('../auth');
-const { isOnline, disconnect, OPEN } = require('../sessions');
+const { isOnline, disconnect, syncClient, OPEN } = require('../sessions');
 const { readPackage, log, seedIsp, weekChart } = require('../lib');
 
 router.post('/login', loginLimit, (req, res) => {
@@ -96,7 +96,7 @@ router.delete('/isps/:id', async (req, res) => {
   if (!isp) return res.status(404).json({ error: 'ISP not found' });
   const routers = await Router.find({ isp: isp._id });
   await Command.deleteMany({ router: { $in: routers.map((r) => r._id) } });
-  for (const Model of [Session, Voucher, Package, Router, Log]) await Model.deleteMany({ isp: isp._id });
+  for (const Model of [Session, Client, Voucher, Package, Router, Log]) await Model.deleteMany({ isp: isp._id });
   await isp.deleteOne();
   log(null, 'admin', `Deleted ISP ${isp.name}`);
   res.json({ ok: true });
@@ -123,11 +123,14 @@ router.post('/packages', async (req, res) => {
 router.put('/packages/:id', async (req, res) => {
   const { data, error } = readPackage(req.body);
   if (error) return res.status(400).json({ error });
+  delete data.type;
   if (!(await Package.findOneAndUpdate({ _id: req.params.id }, data))) return res.status(404).json({ error: 'Package not found' });
+  for (const c of await Client.find({ package: req.params.id })) await syncClient(c);
   res.json({ ok: true });
 });
 
 router.delete('/packages/:id', async (req, res) => {
+  if (await Client.exists({ package: req.params.id })) return res.status(409).json({ error: 'PPPoE clients are using this package' });
   const pkg = await Package.findOneAndDelete({ _id: req.params.id });
   if (!pkg) return res.status(404).json({ error: 'Package not found' });
   await Voucher.deleteMany({ package: pkg._id, status: 'unused' });
@@ -138,7 +141,7 @@ router.delete('/packages/:id', async (req, res) => {
 router.get('/routers', async (req, res) => {
   const [isps, routers] = await Promise.all([ispList(), Router.find().sort('-createdAt')]);
   res.json({
-    routers: withIsp(routers.map((r) => ({ id: r.id, isp: r.isp, name: r.name, hotspotPort: r.hotspotPort, lastSeen: r.lastSeen, online: isOnline(r) })), isps),
+    routers: withIsp(routers.map((r) => ({ id: r.id, isp: r.isp, name: r.name, ports: r.ports, board: r.info?.board, lastSeen: r.lastSeen, online: isOnline(r) })), isps),
   });
 });
 

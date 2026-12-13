@@ -23,6 +23,7 @@ const Isp = model('Isp', new Schema({
 
 const Package = model('Package', new Schema({
   isp: ref('Isp'),
+  type: { type: String, enum: ['hotspot', 'pppoe'], default: 'hotspot' },
   name: { type: String, required: true, trim: true },
   price: { type: Number, default: 0 },
   durationValue: { type: Number, required: true },
@@ -46,7 +47,16 @@ const Voucher = model('Voucher', new Schema({
 const Router = model('Router', new Schema({
   isp: ref('Isp'),
   name: { type: String, required: true, trim: true },
-  hotspotPort: { type: String, default: '' }, // empty = router already has a hotspot
+  hotspotPort: String, // used by version 0.1/0.2 routers only
+  // chosen on the port setup page; unticked ports keep open internet
+  ports: { type: [{ _id: false, name: String, hotspot: Boolean, pppoe: Boolean }], default: [] },
+  configStatus: { type: String, enum: ['new', 'applying', 'done', 'failed'] },
+  configuredAt: Date,
+  // last report from the router itself
+  interfaces: { type: [{ _id: false, name: String, type: { type: String }, bridge: String, running: Boolean, wan: Boolean }], default: [] },
+  info: { version: String, board: String, uptime: String, cpu: String },
+  pppOnline: { type: [String], default: [] },
+  reportedAt: Date,
   token: { type: String, required: true, unique: true },     // secret, used by the router
   portalKey: { type: String, required: true, unique: true }, // public, used by the captive portal
   lastSeen: Date,
@@ -73,11 +83,29 @@ const Session = model('Session', new Schema({
   expiresAt: Date,
 }, opts));
 
+// A home customer on a fixed wire, signing in with PPPoE
+const Client = model('Client', new Schema({
+  isp: ref('Isp'),
+  router: ref('Router'),
+  package: ref('Package'),
+  name: { type: String, required: true, trim: true },
+  phone: { type: String, default: '' },
+  location: { type: String, default: '' },
+  username: { type: String, required: true },
+  password: { type: String, required: true },
+  suspended: { type: Boolean, default: false },
+  expiresAt: Date,
+  live: Boolean, // whether the router should currently allow this login
+  sync: { type: String, enum: ['pending', 'ok', 'failed'], default: 'pending' },
+}, opts));
+
 // Work waiting for a router to pick up on its next poll
 const Command = model('Command', new Schema({
   router: ref('Router'),
-  session: ref('Session'),
-  type: { type: String, enum: ['connect', 'disconnect'], required: true },
+  session: { type: Schema.Types.ObjectId, ref: 'Session', index: true },
+  client: { type: Schema.Types.ObjectId, ref: 'Client', index: true },
+  username: String, // for removing a deleted PPPoE login
+  type: { type: String, enum: ['connect', 'disconnect', 'apply', 'ppp', 'ppp-remove'], required: true },
   sentAt: Date,
 }, opts));
 
@@ -87,4 +115,4 @@ const Log = model('Log', new Schema({
   action: String,
 }, opts));
 
-module.exports = { Isp, Package, Voucher, Router, Session, Command, Log };
+module.exports = { Isp, Package, Voucher, Router, Session, Client, Command, Log };

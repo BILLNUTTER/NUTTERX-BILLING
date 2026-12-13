@@ -17,11 +17,13 @@ JSON in and out. Admin and ISP calls need `Authorization: Bearer <token>`. Error
 - `GET /me`, `/overview`, `/packages`, `/vouchers`, `/routers`, `/sessions`, `/customers`, `/logs`
 - `POST /packages`, `PUT /packages/:id`, `DELETE /packages/:id`
 - `POST /vouchers` `{ package, count }`, `DELETE /vouchers/:id`
-- `POST /routers`, `DELETE /routers/:id`
+- `POST /routers`, `GET /routers/:id`, `PUT /routers/:id/ports` `{ ports: [{ name, hotspot, pppoe }] }`, `DELETE /routers/:id`
+- `GET /clients`, `POST /clients`, `PUT /clients/:id`, `DELETE /clients/:id`
+- `POST /clients/:id/renew`, `POST /clients/:id/suspend` `{ suspended }`
 - `POST /sessions/:id/disconnect`, `POST /customers/block` `{ mac, block }`
 - `PUT /profile`, `/portal`, `/password`
 
-Package fields: `name, price, durationValue, durationUnit (minutes|hours|days|weeks|months), downMbps, upMbps, cooldownMinutes, active`
+Package fields: `type (hotspot|pppoe), name, price, durationValue, durationUnit (minutes|hours|days|weeks|months), downMbps, upMbps, cooldownMinutes, active`
 
 ## Captive portal `/api/portal/:key`
 - `GET /?mac=` - branding, packages and any current session
@@ -31,4 +33,5 @@ Package fields: `name, price, durationValue, durationUnit (minutes|hours|days|we
 - `GET /session/:id`
 
 ## Router `/api/router` (secret token in the path)
-- `GET /setup/:token`, `/login-page/:token`, `/poll/:token`, `/ack/:token/:id/:ok`
+- `GET /setup/:token`, `/login-page/:token`, `/poll/:token`, `/apply/:token/:id`, `/ack/:token/:id/:ok`
+- `POST /report/:token` - ports, resources and signed-in PPPoE users

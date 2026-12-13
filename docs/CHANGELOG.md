@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3
+- Port setup page: choose Hotspot and PPPoE ports; unticked ports keep open internet
+- Router management page; link command hidden behind Re-provision
+- PPPoE home clients with their own packages, renew, suspend and expiry
+
 ## 0.2
 - Landing page, new sign-in pages and captive portal design
 - Sidebar dashboards for admin and ISP
@@ -13,4 +18,4 @@
 - Staff and ISP portals, free test plan, MikroTik link
 
 ## Not built yet
-Online payments (M-Pesa), SMS and WhatsApp, PPPoE, invoices, expenses, support tickets, staff roles, RADIUS.
+Online payments (M-Pesa), SMS and WhatsApp, automatic PPPoE invoices, invoices, expenses, support tickets, staff roles, RADIUS.

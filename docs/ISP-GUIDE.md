@@ -7,7 +7,8 @@ Sign in at `PUBLIC_URL/isp`.
 |---|---|
 | Overview | Today's picture and a setup checklist |
 | Users | Who is online now, and past connections |
-| Routers | Add a MikroTik and copy its link command |
+| Routers | Link a MikroTik, choose ports, manage it, re-provision |
+| PPPoE clients | Home customers on a fixed wire |
 | Packages | Create what you sell: price, duration, download and upload speed |
 | Vouchers | Generate, print and delete codes |
 | Customers | Devices that have connected; block or unblock one |
@@ -29,3 +30,13 @@ Sign in at `PUBLIC_URL/isp`.
 3. The customer joins your WiFi and types the code. Time starts when they connect.
 
 Each code works once. If the router never connects the device, the code becomes usable again.
+
+## Home customers (PPPoE)
+1. Routers → Change ports: tick **PPPoE** on the port that goes to homes.
+2. Packages → New package → **PPPoE**, for example 1 month at 10 Mbps.
+3. PPPoE clients → **New client**: name, username, password, package, router.
+4. Set the customer's home router to PPPoE with that username and password.
+
+The client starts with one package period. **Renew** adds another when they pay you.
+When it expires, or you **Suspend** them, the router refuses the login and drops the session.
+The router must be able to reach the billing server for expiry to take effect.

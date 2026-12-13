@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { Isp, Package, Log, Session } = require('./models');
+const { Isp, Package, Log, Session, Router } = require('./models');
 
 const UNIT_MINUTES = { minutes: 1, hours: 60, days: 1440, weeks: 10080, months: 43200 };
 
@@ -21,8 +21,9 @@ function readPackage(body) {
   if (!Number.isInteger(durationValue) || durationValue < 1 || !(minutes <= 525600)) return bad('Duration must be a whole number, up to one year');
   if (!speedOk(downMbps) || !speedOk(upMbps)) return bad('Speed must be between 0 and 10000 Mbps');
   if (!Number.isInteger(cooldownMinutes) || cooldownMinutes < 0 || cooldownMinutes > 525600) return bad('Wait time must be 0 or more minutes');
+  const type = body.type === 'pppoe' ? 'pppoe' : 'hotspot';
   return {
-    data: { name, price, durationValue, durationUnit, minutes, downMbps, upMbps, cooldownMinutes, active: body.active !== false && body.active !== 'false' },
+    data: { type, name, price, durationValue, durationUnit, minutes, downMbps, upMbps, cooldownMinutes, active: body.active !== false && body.active !== 'false' },
   };
 }
 
@@ -50,6 +51,25 @@ const voucherCode = () => {
   return Array.from({ length: 8 }, () => chars[crypto.randomInt(chars.length)]).join('');
 };
 
+// Routers linked with version 0.1/0.2 are already set up
+async function migrateRouters() {
+  for (const r of await Router.find({ configStatus: null })) {
+    r.configStatus = r.lastSeen ? 'done' : 'new';
+    if (r.lastSeen && r.hotspotPort) r.ports = [{ name: r.hotspotPort, hotspot: true, pppoe: false }];
+    await r.save();
+  }
+}
+
+// A date moved forward by one package period (months follow the calendar)
+function addPeriod(from, pkg) {
+  const date = new Date(from);
+  if (pkg.durationUnit !== 'months') return new Date(date.getTime() + pkg.minutes * 60000);
+  const day = date.getDate();
+  date.setMonth(date.getMonth() + pkg.durationValue);
+  if (date.getDate() !== day) date.setDate(0); // 31 Jan + 1 month = end of February
+  return date;
+}
+
 // Connections per day for the last 7 days (server local time)
 async function weekChart(filter) {
   const start = new Date();
@@ -66,4 +86,4 @@ async function weekChart(filter) {
   });
 }
 
-module.exports = { readPackage, log, seedIsp, seedAll, voucherCode, weekChart };
+module.exports = { readPackage, log, seedIsp, seedAll, voucherCode, weekChart, migrateRouters, addPeriod };

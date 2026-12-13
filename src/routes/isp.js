@@ -2,11 +2,11 @@
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { Isp, Package, Voucher, Router, Session, Command, Log } = require('../models');
+const { Isp, Package, Voucher, Router, Session, Client, Command, Log } = require('../models');
 const { sign, requireRole, loginLimit } = require('../auth');
-const { disconnect, sweep, isOnline, OPEN } = require('../sessions');
-const { installCommand } = require('../mikrotik');
-const { readPackage, log, voucherCode, weekChart } = require('../lib');
+const { disconnect, syncClient, sweep, isOnline, OPEN } = require('../sessions');
+const { installCommand, PORT_NAME } = require('../mikrotik');
+const { readPackage, log, voucherCode, weekChart, addPeriod } = require('../lib');
 
 router.post('/login', loginLimit, async (req, res) => {
   const isp = await Isp.findOne({ username: String(req.body.username || '').toLowerCase() });
@@ -28,8 +28,10 @@ router.use(requireRole('isp'), async (req, res, next) => {
 
 const mine = (req, extra = {}) => ({ isp: req.isp._id, ...extra });
 const routerView = (r) => ({
-  id: r.id, name: r.name, hotspotPort: r.hotspotPort, lastSeen: r.lastSeen,
-  online: isOnline(r), command: installCommand(r), portalPath: `/portal.html?r=${r.portalKey}`,
+  id: r.id, name: r.name, lastSeen: r.lastSeen, online: isOnline(r),
+  configStatus: r.configStatus, configuredAt: r.configuredAt, ports: r.ports,
+  interfaces: r.interfaces, info: r.info, pppOnline: r.pppOnline,
+  command: installCommand(r), portalPath: `/portal.html?r=${r.portalKey}`,
 });
 const sessionList = async (filter, limit = 200) => {
   const [sessions, routers] = await Promise.all([
@@ -52,9 +54,10 @@ router.get('/overview', async (req, res) => {
     Voucher.countDocuments(mine(req, { status: 'unused' })), weekChart(mine(req)), sessionList(mine(req), 6),
     Session.find(mine(req)).select('mac').lean(),
   ]);
+  const clients = await Client.countDocuments(mine(req));
   res.json({
     stats: {
-      routers: routers.length, online: routers.filter(isOnline).length, packages, active, total, vouchers,
+      clients, routers: routers.length, online: routers.filter(isOnline).length, packages, active, total, vouchers,
       customers: new Set(devices.map((d) => d.mac)).size,
     },
     chart, recent,
@@ -75,12 +78,17 @@ router.post('/packages', async (req, res) => {
 router.put('/packages/:id', async (req, res) => {
   const { data, error } = readPackage(req.body);
   if (error) return res.status(400).json({ error });
+  delete data.type; // a package stays hotspot or PPPoE
   if (!(await Package.findOneAndUpdate(mine(req, { _id: req.params.id }), data))) return res.status(404).json({ error: 'Package not found' });
+  for (const c of await Client.find(mine(req, { package: req.params.id }))) await syncClient(c); // new speed
   log(req.isp._id, req.actor, `Updated package ${data.name}`);
   res.json({ ok: true });
 });
 
 router.delete('/packages/:id', async (req, res) => {
+  if (await Client.exists(mine(req, { package: req.params.id }))) {
+    return res.status(409).json({ error: 'Move the PPPoE clients on this package to another one first' });
+  }
   const pkg = await Package.findOneAndDelete(mine(req, { _id: req.params.id }));
   if (!pkg) return res.status(404).json({ error: 'Package not found' });
   await Voucher.deleteMany({ package: pkg._id, status: 'unused' });
@@ -96,14 +104,14 @@ router.get('/vouchers', async (req, res) => {
   const names = new Map(packages.map((p) => [String(p._id), p.name]));
   res.json({
     vouchers: vouchers.map((v) => ({ ...v, packageName: names.get(String(v.package)) || '(deleted)' })),
-    packages: packages.map((p) => ({ id: p._id, name: p.name })),
+    packages: packages.filter((p) => p.type !== 'pppoe').map((p) => ({ id: p._id, name: p.name })),
   });
 });
 
 router.post('/vouchers', async (req, res) => {
   const count = Number(req.body.count);
-  const pkg = await Package.findOne(mine(req, { _id: req.body.package }));
-  if (!pkg) return res.status(400).json({ error: 'Choose a package' });
+  const pkg = await Package.findOne(mine(req, { _id: req.body.package, type: { $ne: 'pppoe' } }));
+  if (!pkg) return res.status(400).json({ error: 'Choose a hotspot package' });
   if (!Number.isInteger(count) || count < 1 || count > 200) return res.status(400).json({ error: 'Create between 1 and 200 vouchers at a time' });
   for (let i = 0; i < count; i++) await Voucher.create({ isp: req.isp._id, package: pkg._id, code: voucherCode() });
   log(req.isp._id, req.actor, `Created ${count} vouchers for ${pkg.name}`);
@@ -120,26 +128,157 @@ router.get('/routers', async (req, res) => res.json({ routers: (await Router.fin
 
 router.post('/routers', async (req, res) => {
   const name = String(req.body.name || '').trim().slice(0, 40);
-  const hotspotPort = String(req.body.hotspotPort || '').trim();
   if (!name) return res.status(400).json({ error: 'Give the router a name' });
-  if (hotspotPort && !/^[A-Za-z0-9_.-]{1,30}$/.test(hotspotPort)) {
-    return res.status(400).json({ error: 'Port name can only have letters, numbers, dot, dash and underscore' });
-  }
-  await Router.create({
-    isp: req.isp._id, name, hotspotPort,
+  const created = await Router.create({
+    isp: req.isp._id, name, configStatus: 'new',
     token: crypto.randomBytes(16).toString('hex'),
     portalKey: crypto.randomBytes(6).toString('hex'),
   });
   log(req.isp._id, req.actor, `Added router ${name}`);
-  res.status(201).json({ ok: true });
+  res.status(201).json({ id: created.id });
+});
+
+router.get('/routers/:id', async (req, res) => {
+  await sweep();
+  const found = await Router.findOne(mine(req, { _id: req.params.id }));
+  if (!found) return res.status(404).json({ error: 'Router not found' });
+  const [users, clients] = await Promise.all([
+    Session.countDocuments({ router: found._id, status: 'active' }), Client.countDocuments({ router: found._id }),
+  ]);
+  res.json({ router: routerView(found), users, clients });
+});
+
+// Save the ticked ports and send them to the router
+router.put('/routers/:id/ports', async (req, res) => {
+  const found = await Router.findOne(mine(req, { _id: req.params.id }));
+  if (!found) return res.status(404).json({ error: 'Router not found' });
+  const usable = new Set(found.interfaces.filter((i) => !i.wan).map((i) => i.name));
+  if (!usable.size) return res.status(409).json({ error: 'The router has not reported its ports yet' });
+  const ports = (Array.isArray(req.body.ports) ? req.body.ports : [])
+    .filter((p) => p && PORT_NAME.test(p.name) && usable.has(p.name) && (p.hotspot || p.pppoe))
+    .map((p) => ({ name: p.name, hotspot: !!p.hotspot, pppoe: !!p.pppoe }));
+  found.ports = ports;
+  found.configStatus = 'applying';
+  await found.save();
+  await Command.deleteMany({ router: found._id, type: 'apply' });
+  await Command.create({ router: found._id, type: 'apply' });
+  for (const c of await Client.find({ router: found._id })) await syncClient(c);
+  log(req.isp._id, req.actor, `Set ports on ${found.name}: ${ports.map((p) => p.name).join(', ') || 'none'}`);
+  res.json({ ok: true });
 });
 
 router.delete('/routers/:id', async (req, res) => {
+  if (await Client.exists(mine(req, { router: req.params.id }))) {
+    return res.status(409).json({ error: 'Delete this router\'s PPPoE clients first' });
+  }
   const found = await Router.findOneAndDelete(mine(req, { _id: req.params.id }));
   if (!found) return res.status(404).json({ error: 'Router not found' });
   await Command.deleteMany({ router: found._id });
   await Session.deleteMany({ router: found._id });
   log(req.isp._id, req.actor, `Deleted router ${found.name}`);
+  res.json({ ok: true });
+});
+
+/* PPPoE clients */
+const USERNAME = /^[A-Za-z0-9_.@-]{3,32}$/;
+const PASSWORD = /^[A-Za-z0-9_.@#-]{4,32}$/; // these go into router scripts
+
+router.get('/clients', async (req, res) => {
+  await sweep();
+  const [clients, packages, routers] = await Promise.all([
+    Client.find(mine(req)).sort('-createdAt').lean(), Package.find(mine(req, { type: 'pppoe' })).lean(), Router.find(mine(req)),
+  ]);
+  const byId = (list) => new Map(list.map((x) => [String(x._id), x]));
+  const [pkgs, nas] = [byId(packages), byId(routers)];
+  res.json({
+    clients: clients.map((c) => {
+      const r = nas.get(String(c.router));
+      return {
+        ...c, packageName: pkgs.get(String(c.package))?.name || '-', routerName: r?.name || '-',
+        online: !!r && isOnline(r) && r.pppOnline.includes(c.username), expired: !(new Date(c.expiresAt) > new Date()),
+      };
+    }),
+    packages: packages.map((p) => ({ id: p._id, name: p.name, price: p.price })),
+    routers: routers.map((r) => ({ id: r.id, name: r.name })),
+  });
+});
+
+async function readClient(req, existing) {
+  const b = req.body;
+  const name = String(b.name || '').trim().slice(0, 60);
+  const username = String(existing ? existing.username : b.username || '').trim();
+  const password = String(b.password || existing?.password || '');
+  if (!name) return { error: 'Enter the customer name' };
+  if (!USERNAME.test(username)) return { error: 'PPPoE username: 3-32 letters, numbers, dot, dash, underscore or @' };
+  if (!PASSWORD.test(password)) return { error: 'PPPoE password: 4-32 letters, numbers or . _ - @ #' };
+  const pkg = await Package.findOne(mine(req, { _id: b.package, type: 'pppoe' }));
+  if (!pkg) return { error: 'Choose a PPPoE package' };
+  return { pkg, data: { name, username, password, package: pkg._id, phone: String(b.phone || '').slice(0, 30), location: String(b.location || '').slice(0, 80) } };
+}
+
+router.post('/clients', async (req, res) => {
+  const { data, pkg, error } = await readClient(req);
+  if (error) return res.status(400).json({ error });
+  const nas = await Router.findOne(mine(req, { _id: req.body.router }));
+  if (!nas) return res.status(400).json({ error: 'Choose a router' });
+  if (await Client.exists(mine(req, { username: data.username }))) return res.status(409).json({ error: 'That PPPoE username is taken' });
+  await Command.deleteMany({ router: nas._id, type: 'ppp-remove', username: data.username });
+  const client = await Client.create({ ...data, isp: req.isp._id, router: nas._id, expiresAt: addPeriod(new Date(), pkg) });
+  await syncClient(client);
+  log(req.isp._id, req.actor, `Added PPPoE client ${data.name} (${data.username})`);
+  res.status(201).json({ ok: true });
+});
+
+const findClient = async (req, res) => {
+  const client = await Client.findOne(mine(req, { _id: req.params.id }));
+  if (!client) res.status(404).json({ error: 'Client not found' });
+  return client;
+};
+
+router.put('/clients/:id', async (req, res) => {
+  const client = await findClient(req, res);
+  if (!client) return;
+  const { data, error } = await readClient(req, client);
+  if (error) return res.status(400).json({ error });
+  Object.assign(client, data);
+  if (req.body.expiresAt) {
+    const date = new Date(req.body.expiresAt);
+    if (Number.isNaN(date.getTime())) return res.status(400).json({ error: 'Enter a valid expiry date' });
+    client.expiresAt = date;
+  }
+  await syncClient(client);
+  log(req.isp._id, req.actor, `Updated PPPoE client ${client.name}`);
+  res.json({ ok: true });
+});
+
+// Record a renewal (cash for now): one more package period
+router.post('/clients/:id/renew', async (req, res) => {
+  const client = await findClient(req, res);
+  if (!client) return;
+  const pkg = await Package.findById(client.package);
+  if (!pkg) return res.status(409).json({ error: 'Choose a package for this client first' });
+  client.expiresAt = addPeriod(Math.max(Date.now(), client.expiresAt?.getTime() || 0), pkg);
+  await syncClient(client);
+  log(req.isp._id, req.actor, `Renewed ${client.name}: ${pkg.name}, ${req.isp.currency} ${pkg.price}`);
+  res.json({ ok: true });
+});
+
+router.post('/clients/:id/suspend', async (req, res) => {
+  const client = await findClient(req, res);
+  if (!client) return;
+  client.suspended = !!req.body.suspended;
+  await syncClient(client);
+  log(req.isp._id, req.actor, `${client.suspended ? 'Suspended' : 'Resumed'} ${client.name}`);
+  res.json({ ok: true });
+});
+
+router.delete('/clients/:id', async (req, res) => {
+  const client = await findClient(req, res);
+  if (!client) return;
+  await Command.deleteMany({ client: client._id });
+  await Command.create({ router: client.router, type: 'ppp-remove', username: client.username });
+  await client.deleteOne();
+  log(req.isp._id, req.actor, `Deleted PPPoE client ${client.name}`);
   res.json({ ok: true });
 });
 

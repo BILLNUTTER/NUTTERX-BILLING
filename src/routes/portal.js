@@ -26,7 +26,7 @@ router.get('/:key', async (req, res) => {
   await sweep();
   const mac = String(req.query.mac || '').toUpperCase();
   const current = MAC.test(mac) ? await Session.findOne({ router: nas._id, mac, status: { $in: OPEN } }) : null;
-  const packages = await Package.find({ isp: isp._id, active: true }).sort('price');
+  const packages = await Package.find({ isp: isp._id, active: true, type: { $ne: 'pppoe' } }).sort('price');
   res.json({
     isp: isp.name, phone: isp.phone, currency: isp.currency, portal: isp.portal,
     packages: packages.map((p) => ({
@@ -64,7 +64,7 @@ router.post('/:key/connect', async (req, res) => {
   const open = await current(d);
   if (open) return res.json(view(open));
 
-  const pkg = await Package.findOne({ _id: req.body.package, isp: d.isp._id, active: true });
+  const pkg = await Package.findOne({ _id: req.body.package, isp: d.isp._id, active: true, type: { $ne: 'pppoe' } });
   if (!pkg) return res.status(404).json({ error: 'That package is no longer available' });
   if (pkg.price > 0) return res.status(402).json({ error: 'Online payment is coming soon. Use a voucher for this package.' });
   if (pkg.cooldownMinutes > 0) {

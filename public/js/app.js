@@ -81,11 +81,12 @@ function whoami() {
 
 // Draw the current page. Background refreshes are silent and never interrupt typing.
 async function draw(silent = false) {
-  const id = location.hash.slice(2) in views ? location.hash.slice(2) : 'overview';
+  const [name, param] = location.hash.slice(2).split('/'); // for example #/routers/<id>
+  const id = name in views ? name : 'overview';
   const view = views[id];
   const mine = ++drawing;
   try {
-    const html = await view.render();
+    const html = await view.render(param);
     if (mine !== drawing || !$('#view')) return;
     current = view;
     const search = $('#view .search')?.value || '';

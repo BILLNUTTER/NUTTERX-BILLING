@@ -3,7 +3,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const config = require('./config');
 const { sweep } = require('./sessions');
-const { seedAll } = require('./lib');
+const { seedAll, migrateRouters } = require('./lib');
 
 const app = express();
 app.disable('x-powered-by');
@@ -34,6 +34,7 @@ app.use((err, req, res, next) => {
 mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 8000 })
   .then(async () => {
     await seedAll(config.testMinutes);
+    await migrateRouters();
     app.listen(config.port, '0.0.0.0', () => {
       console.log(`NUTTERX BILLING SYSTEM running on port ${config.port}`);
       console.log(`Website:      ${config.publicUrl}/`);
