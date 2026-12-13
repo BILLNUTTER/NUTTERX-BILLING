@@ -11,18 +11,36 @@ Sign in at `PUBLIC_URL/isp`.
 | PPPoE clients | Home customers on a fixed wire |
 | Packages | Create what you sell: price, duration, download and upload speed |
 | Vouchers | Generate, print and delete codes |
-| Customers | Devices that have connected; block or unblock one |
-| Captive portal | Welcome message, colour, voucher box |
+| Customers | People who have connected; block or unblock one |
+| Analytics | Usage by package, router and user: data, time, sales |
+| My subscription | What you pay NUTTERX and the payments recorded |
+| Captive portal | Choose a design, preview it, set the heading, steps and colour |
 | Settings | Business name, support phone, email, currency, password |
 | Activity | Log of changes on your account |
-| Help | Common router problems |
+| Help | How to do the common tasks and fix common problems |
+
+## Captive portal
+1. Tap a design: Honeycomb, Neon Grid, Aurora, Sunset, Ocean, Carbon, Bubbles or Classic. The preview shows it with your packages.
+   On a phone, press **See preview**.
+2. Set the heading, welcome message, button colour and instruction steps (up to 6, one per line).
+3. Press **Use this design**. Customers see it the next time they open the page.
+
+Your support phone from Settings is shown as the customer care number.
+
+## Merged customers
+Records from the same device, or from the same IP address on one router within 24 hours, are shown as one customer.
+`+1` beside a device means one more device address is included, and **Block** blocks all of them.
+The 24 hour limit is there because a router gives old IP addresses to new people.
 
 ## Packages
-- Price `0` is free: customers connect with one tap.
-- A price above `0` needs a voucher until online payment is added.
-- Speed `0` means no limit.
-- **Wait before reuse** stops a device taking the same free package again for that many minutes.
-- Changes apply to new connections only.
+Packages are split into **Hotspot** and **PPPoE** tabs.
+- Price `0` is free. Paid hotspot packages need a voucher until online payment is added.
+- **Upload / Download**: type `3M/3M` (the `/` appears after the first `M`). `k` works too. Blank = no limit.
+- **Duration**: pick from the list, or **Custom** and type `45m`, `5h`, `10d`, `3 weeks`.
+- **Number of devices** (hotspot): after connecting, the first device shows a sharing code for the others.
+- **Wait before reuse** appears for free packages only.
+
+A new connection from a device replaces its old one, including any time left.
 
 ## Selling with vouchers
 1. Vouchers → **Generate vouchers**, pick a package and a number.
@@ -40,3 +58,11 @@ Each code works once. If the router never connects the device, the code becomes 
 The client starts with one package period. **Renew** adds another when they pay you.
 When it expires, or you **Suspend** them, the router refuses the login and drops the session.
 The router must be able to reach the billing server for expiry to take effect.
+
+## Watching a user
+Click a device under **Users**, or a name under **PPPoE clients**, to see a live speed graph and usage history.
+Readings arrive every few seconds while the page is open. History starts from this version.
+
+## Hotspot sharing
+Routers → untick **Allow hotspot users to share their connection**. This lowers the packet TTL so most phones
+cannot pass the internet on. Some rooted or specially configured devices can get around it.

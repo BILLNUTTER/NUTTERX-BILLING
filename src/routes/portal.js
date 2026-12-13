@@ -13,7 +13,12 @@ async function load(key) {
   return isp && isp.active ? { nas, isp } : null;
 }
 
-const view = (s) => ({ id: s.id, status: s.status, expiresAt: s.expiresAt, packageName: s.packageName, now: new Date() });
+// Shared purchases show the code and how many devices are on it
+async function view(s) {
+  const base = { id: s.id, status: s.status, expiresAt: s.expiresAt, packageName: s.packageName, devices: s.devices, now: new Date() };
+  if (s.devices > 1) Object.assign(base, { joinCode: s.joinCode, used: await Session.countDocuments({ group: s.group, status: { $in: OPEN } }) });
+  return base;
+}
 
 router.param('key', async (req, res, next, key) => {
   req.found = await load(key);
@@ -31,9 +36,9 @@ router.get('/:key', async (req, res) => {
     isp: isp.name, phone: isp.phone, currency: isp.currency, portal: isp.portal,
     packages: packages.map((p) => ({
       id: p.id, name: p.name, price: p.price, durationValue: p.durationValue, durationUnit: p.durationUnit,
-      downMbps: p.downMbps, upMbps: p.upMbps,
+      downMbps: p.downMbps, upMbps: p.upMbps, devices: p.devices,
     })),
-    session: current && view(current),
+    session: current && (await view(current)),
   });
 });
 
@@ -51,30 +56,23 @@ async function checkDevice(req, res) {
 }
 
 const current = (d) => Session.findOne({ router: d.nas._id, mac: d.mac, status: { $in: OPEN } });
-// drop old removal jobs so they cannot undo the new connection
-const clearOld = async (d) => {
-  const old = await Session.find({ router: d.nas._id, mac: d.mac });
-  await Command.deleteMany({ session: { $in: old.map((s) => s._id) } });
-};
 
 // Free packages
 router.post('/:key/connect', async (req, res) => {
   const d = await checkDevice(req, res);
   if (!d) return;
-  const open = await current(d);
-  if (open) return res.json(view(open));
-
   const pkg = await Package.findOne({ _id: req.body.package, isp: d.isp._id, active: true, type: { $ne: 'pppoe' } });
   if (!pkg) return res.status(404).json({ error: 'That package is no longer available' });
   if (pkg.price > 0) return res.status(402).json({ error: 'Online payment is coming soon. Use a voucher for this package.' });
+  const open = await current(d);
+  if (open?.status === 'pending' && String(open.package) === pkg.id) return res.json(await view(open)); // double tap
   if (pkg.cooldownMinutes > 0) {
     const since = new Date(Date.now() - pkg.cooldownMinutes * 60000);
     if (await Session.exists({ isp: d.isp._id, mac: d.mac, package: pkg._id, startedAt: { $gte: since } })) {
       return res.status(429).json({ error: 'You already used this free package. Please try again later.' });
     }
   }
-  await clearOld(d);
-  res.status(201).json(view(await connect({ isp: d.isp, router: d.nas, pkg, mac: d.mac, ip: d.ip, source: 'free' })));
+  res.status(201).json(await view(await connect({ isp: d.isp, router: d.nas, pkg, mac: d.mac, ip: d.ip, source: 'free' })));
 });
 
 // Limit voucher guessing (all hotspot phones can share one address, so count per router and device)
@@ -87,20 +85,27 @@ router.post('/:key/voucher', async (req, res) => {
   if (!d) return;
   const keys = [[`${d.nas.id}:${d.mac}`, 8], [d.nas.id, 60]];
   if (keys.some(([k, max]) => tooMany(k, max))) return res.status(429).json({ error: 'Too many wrong codes. Try again in 10 minutes.' });
-  if (await current(d)) return res.status(409).json({ error: 'This device is already connected' });
-
   const code = String(req.body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const send = async (session) => res.status(201).json(await view(session));
   const voucher = await Voucher.findOneAndUpdate(
     { isp: d.isp._id, code, status: 'unused' }, { status: 'used', mac: d.mac, usedAt: new Date() },
   );
   const pkg = voucher && (await Package.findById(voucher.package));
-  if (!pkg) {
-    keys.forEach(([k]) => miss(k));
-    return res.status(404).json({ error: 'That voucher code is wrong or already used' });
+  if (pkg) {
+    log(d.isp._id, 'portal', `Voucher ${code} redeemed by ${d.mac}`);
+    return send(await connect({ isp: d.isp, router: d.nas, pkg, mac: d.mac, ip: d.ip, source: 'voucher', voucher: voucher._id, joinCode: code }));
   }
-  await clearOld(d);
-  log(d.isp._id, 'portal', `Voucher ${code} redeemed by ${d.mac}`);
-  res.status(201).json(view(await connect({ isp: d.isp, router: d.nas, pkg, mac: d.mac, ip: d.ip, source: 'voucher', voucher: voucher._id })));
+
+  // or join a purchase that allows more devices
+  const parent = code.length >= 6 && (await Session.findOne({ isp: d.isp._id, joinCode: code, status: 'active', expiresAt: { $gte: new Date() } }));
+  const shared = parent && parent.devices > 1 && (await Package.findById(parent.package));
+  if (shared) {
+    const others = await Session.countDocuments({ group: parent.group, status: { $in: OPEN }, mac: { $ne: d.mac } });
+    if (others >= parent.devices) return res.status(409).json({ error: `This code is already on ${parent.devices} devices` });
+    return send(await connect({ isp: d.isp, router: d.nas, pkg: shared, mac: d.mac, ip: d.ip, source: 'shared', parent }));
+  }
+  keys.forEach(([k]) => miss(k));
+  res.status(404).json({ error: 'That voucher code is wrong or already used' });
 });
 
 // Sign an already paid-for device in again, for example after a router restart
@@ -115,13 +120,13 @@ router.post('/:key/reconnect', async (req, res) => {
     await Command.deleteMany({ session: s._id });
     await Command.create({ router: d.nas._id, session: s._id, type: 'connect' });
   }
-  res.json(view(s));
+  res.json(await view(s));
 });
 
 router.get('/:key/session/:id', async (req, res) => {
   const s = await Session.findOne({ _id: req.params.id, router: req.found.nas._id });
   if (!s) return res.status(404).json({ error: 'Session not found' });
-  res.json(view(s));
+  res.json(await view(s));
 });
 
 module.exports = router;

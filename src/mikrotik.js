@@ -1,9 +1,12 @@
 // Builds the RouterOS text sent to MikroTik routers.
 // No "?" is used in anything pasted into the terminal, because RouterOS treats it as "help".
-const { publicUrl } = require('./config');
+const { publicUrl, hub } = require('./config');
 
 const host = new URL(publicUrl).hostname;
 const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+
+const tunnelIp = (router) => `10.99.${Math.floor(router.tunnelIndex / 250)}.${(router.tunnelIndex % 250) + 2}`;
+const winboxAddress = (router) => `${hub.host}:${hub.portBase + router.tunnelIndex}`;
 
 const PORT_NAME = /^[A-Za-z0-9_.+ -]{1,40}$/;
 
@@ -41,10 +44,48 @@ const reportScript = (router) => `:do {
 :foreach c in=[/interface pppoe-client find] do={ :set d ($d . "W|" . [/interface pppoe-client get $c interface] . "\\n") }
 :do { :foreach m in=[/interface list member find where list="WAN"] do={ :set d ($d . "W|" . [/interface list member get $m interface] . "\\n") } } on-error={}
 :foreach a in=[/ppp active find] do={ :set d ($d . "A|" . [/ppp active get $a name] . "\\n") }
+:foreach a in=[/ip address find] do={ :set d ($d . "L|" . [/ip address get $a address] . "|" . [/ip address get $a interface] . "\\n") }
 :set d ($d . "I|" . [/system resource get version] . "|" . [/system resource get board-name] . "|" . [/system resource get uptime] . "|" . [/system resource get cpu-load] . "\\n")
 /tool fetch url="${publicUrl}/api/router/report/${router.token}" http-method=post http-data=$d output=none
 } on-error={}
 `;
+
+// Bytes moved by everyone online, for usage history and live graphs
+const usageScript = (router) => `:do {
+:local d ""
+:foreach a in=[/ip hotspot active find] do={ :set d ($d . "H|" . [/ip hotspot active get $a user] . "|" . [/ip hotspot active get $a bytes-in] . "|" . [/ip hotspot active get $a bytes-out] . "\\n") }
+:foreach a in=[/ppp active find] do={
+  :local n [/ppp active get $a name]
+  :local i [/interface find name=("<pppoe-" . $n . ">")]
+  :if ([:len $i] > 0) do={ :set d ($d . "E|" . $n . "|" . [/interface get $i rx-byte] . "|" . [/interface get $i tx-byte] . "\\n") }
+}
+/tool fetch url="${publicUrl}/api/router/usage/${router.token}" http-method=post http-data=$d output=none
+} on-error={}
+`;
+
+// Stopping hotspot sharing: replies reach the phone with TTL 1, so it cannot pass them on
+const sharingLines = (router) => `/ip firewall mangle remove [find comment="nutterx-noshare"]${router.allowSharing || !router.ports.some((p) => p.hotspot) ? '' : `
+/ip firewall mangle add chain=postrouting out-interface=nx-hotspot action=change-ttl new-ttl=set:1 passthrough=no comment="nutterx-noshare"`}`;
+
+const sharingScript = (router, command) => wrap(router, command, sharingLines(router));
+
+// Remote Winbox: the router keeps a WireGuard tunnel open to the NUTTERX hub
+function tunnelScript(router, command) {
+  const ack = `/tool fetch url="${publicUrl}/api/router/ack/${router.token}/${command._id}/1" output=none`;
+  return `# NUTTERX BILLING SYSTEM - remote Winbox (RouterOS 7)
+:if ([:len [/interface wireguard find name="nx-wg"]] = 0) do={ /interface wireguard add name=nx-wg listen-port=13231 comment=nutterx }
+/interface wireguard peers remove [find interface=nx-wg]
+/interface wireguard peers add interface=nx-wg public-key="${hub.publicKey}" endpoint-address=${hub.host} endpoint-port=${hub.port} allowed-address=10.99.0.1/32 persistent-keepalive=25s
+/ip address remove [find comment="nutterx-wg"]
+/ip address add address=${tunnelIp(router)}/16 interface=nx-wg comment=nutterx-wg
+/ip firewall filter remove [find comment="nutterx-wg"]
+:do { /ip firewall filter add chain=input in-interface=nx-wg protocol=tcp dst-port=8291 action=accept comment=nutterx-wg place-before=0 } on-error={ /ip firewall filter add chain=input in-interface=nx-wg protocol=tcp dst-port=8291 action=accept comment=nutterx-wg }
+/ip service enable winbox
+:local k [/interface wireguard get [find name="nx-wg"] public-key]
+/tool fetch url="${publicUrl}/api/router/wgkey/${router.token}" http-method=post http-data=$k output=none
+${ack}
+`;
+}
 
 const PPP_POOL = `:if ([:len [/ip pool find name="nx-ppp-pool"]] = 0) do={ /ip pool add name=nx-ppp-pool ranges=10.20.0.10-10.20.3.250 }`;
 const NO_FASTTRACK = `/ip firewall filter disable [find action=fasttrack-connection dynamic=no]`;
@@ -132,6 +173,7 @@ ${NO_FASTTRACK}
 ${release}
 ${hotspotPart}
 ${pppoePart}
+${sharingLines(router)}
 :delay 3s
 ${ack(1)}
 } on-error={ ${ack(0)} }
@@ -169,7 +211,7 @@ const wrap = (router, command, body) => {
 `;
 };
 
-// The router downloads the port setup as a file because it is too long to send in a poll
+// Long or version-specific setups are downloaded and imported as a file
 const applyCommand = (router, command) =>
   `/tool fetch url="${publicUrl}/api/router/apply/${router.token}/${command._id}" dst-path=nutterx-apply.rsc
 :delay 2s
@@ -214,4 +256,4 @@ function commandScript(router, command, session) {
   return wrap(router, command, body);
 }
 
-module.exports = { installCommand, setupScript, loginPage, commandScript, applyScript, applyCommand, reportScript, pppScript, PORT_NAME };
+module.exports = { installCommand, setupScript, loginPage, commandScript, applyScript, applyCommand, reportScript, usageScript, sharingScript, tunnelScript, pppScript, tunnelIp, winboxAddress, PORT_NAME };

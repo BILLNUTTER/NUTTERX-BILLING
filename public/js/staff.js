@@ -1,25 +1,27 @@
 // NUTTERX admin dashboard views
-const ADMIN_HELP = `
-<div class="card"><h2>Admin guide</h2>
-<p><b>ISPs:</b> create accounts, suspend them, reset passwords, or use <b>Open dashboard</b> to manage an ISP's account yourself.</p>
-<p><b>Packages:</b> add a package to one ISP, or to all ISPs at once. Each ISP gets its own copy.</p>
-<p><b>Suspending an ISP</b> stops its captive portal and router check-ins. Users already online stay on until their time ends.</p>
-<p><b>Login details</b> for this portal are set in the <code>.env</code> file on the server. Restart after changing them.</p></div>`;
+const ADMIN_HELP = `<h2>How to</h2>
+<details><summary>Add an ISP</summary><p>ISPs → <b>New ISP</b>. Give them the username and password. They sign in at <code>/isp</code>.</p></details>
+<details><summary>Set your prices</summary><p>Packages → New package: monthly fee, percent of hotspot sales and fee per PPPoE client. Assign one to each ISP.</p></details>
+<details><summary>Record a payment</summary><p>ISPs → <b>Billing</b> → enter the amount received.</p></details>
+<details><summary>Help an ISP</summary><p>ISPs → <b>Open dashboard</b>. What you do there is not shown in the ISP's activity log.</p></details>
+<details><summary>Stop an ISP</summary><p>ISPs → <b>Suspend</b>. Their WiFi page stops working. Users already online finish their time.</p></details>`;
 
 const staffViews = (call, reload) => {
   let isps = [];
-  let packages = [];
-  let ispNames = [];
+  let plans = [];
+  let planOptions = [];
   const find = (id) => isps.find((i) => i._id === id);
   const patch = async (id, body, message) => { await call(`/isps/${id}`, { method: 'PATCH', body }); toast(message); reload(); };
-  const savePackage = (p) => {
-    const extra = p ? [] : [{ name: 'isp', label: 'Add to', wide: true, options: [['all', 'All ISPs'], ...ispNames.map((i) => [i.id, i.name])] }];
-    modal(p ? `Edit package (${p.ispName})` : 'New package', packageFields(p, extra), 'Save package', async (body) => {
-      await call(p ? `/packages/${p._id}` : '/packages', { method: p ? 'PUT' : 'POST', body });
-      toast('Package saved');
-      reload();
-    });
-  };
+  const planSelect = (value) => ({ name: 'plan', label: 'Billing package', value: value || '', wide: true, options: [['', 'None'], ...planOptions.map((p) => [p.id, p.name])] });
+  const savePlan = (p) => modal(p ? 'Edit billing package' : 'New billing package', [
+    { name: 'name', label: 'Name', value: p?.name, required: true, maxlength: 40 },
+    { name: 'currency', label: 'Currency', value: p?.currency || 'KES', required: true, maxlength: 3 },
+    { name: 'monthlyFee', label: 'Monthly fee', type: 'number', value: p?.monthlyFee ?? 0, min: 0, step: 'any' },
+    { name: 'hotspotPercent', label: '% of hotspot sales', type: 'number', value: p?.hotspotPercent ?? 0, min: 0, max: 100, step: 'any' },
+    { name: 'pppoeFee', label: 'Fee per active PPPoE client', type: 'number', value: p?.pppoeFee ?? 0, min: 0, step: 'any', wide: true },
+    { name: 'description', label: 'Description shown to the ISP', value: p?.description, maxlength: 160, wide: true },
+    { name: 'isDefault', label: 'Give this to new ISPs automatically', type: 'checkbox', value: p?.isDefault, wide: true },
+  ], 'Save', async (body) => { await call(p ? `/plans/${p._id}` : '/plans', { method: p ? 'PUT' : 'POST', body }); toast('Saved'); reload(); });
 
   return {
     overview: {
@@ -27,18 +29,18 @@ const staffViews = (call, reload) => {
       async render() {
         const { stats, chart: days, logs } = await call('/overview');
         return `<div class="stats">${stat('ISPs', stats.isps, `${stats.activeIsps} active`)}${stat('Routers online', `${stats.online} / ${stats.routers}`)}
-          ${stat('Users online', stats.activeUsers)}${stat('Connections', stats.sessions, 'all time')}${stat('Packages', stats.packages)}</div>
+          ${stat('Users online', stats.activeUsers)}${stat('Connections', stats.sessions, 'all time')}${stat('Billing packages', stats.packages)}${stat('Billed this month', stats.billed)}${stat('Received this month', stats.received)}</div>
           <div class="grid2">${panel('Connections, last 7 days', chart(days))}${panel('Recent activity', logTable(logs, true))}</div>`;
       },
     },
     isps: {
       group: 'Manage', title: 'ISPs', icon: 'building',
       async render() {
-        ({ isps } = await call('/isps'));
-        return panel('ISP accounts', table(['Business', 'Username', 'Phone', 'Routers', 'Online', 'Status', ''], isps.map((i) => [
-          `<b>${esc(i.name)}</b>`, esc(i.username), esc(i.phone || '-'), i.routers, i.online,
+        ({ isps, plans: planOptions } = await call('/isps'));
+        return panel('ISP accounts', table(['Business', 'Username', 'Billing package', 'Balance', 'Routers', 'Online', 'Status', ''], isps.map((i) => [
+          `<b>${esc(i.name)}</b>`, esc(i.username), esc(i.planName || '-'), esc(money(i.balance, i.currency)), i.routers, i.online,
           i.active ? badge('active', 'on') : badge('suspended', 'off'),
-          actionButton('Open dashboard', 'open', { id: i._id }) + actionButton('Edit', 'edit', { id: i._id })
+          actionButton('Open dashboard', 'open', { id: i._id }) + actionButton('Billing', 'billing', { id: i._id }) + actionButton('Edit', 'edit', { id: i._id })
             + actionButton(i.active ? 'Suspend' : 'Activate', 'toggle', { id: i._id }) + actionButton('Delete', 'remove', { id: i._id }, true),
         ]), 'No ISPs yet. Create the first one.'), `<span>${searchBox}</span><button data-do="add">New ISP</button>`);
       },
@@ -47,13 +49,21 @@ const staffViews = (call, reload) => {
           { name: 'name', label: 'Business name', required: true, wide: true },
           { name: 'username', label: 'Username', required: true, autocomplete: 'off' },
           { name: 'password', label: 'Password', type: 'password', minlength: 6, required: true, autocomplete: 'new-password' },
-          { name: 'phone', label: 'Phone' }, { name: 'email', label: 'Email', type: 'email' },
+          { name: 'phone', label: 'Phone' }, { name: 'email', label: 'Email', type: 'email' }, planSelect(),
         ], 'Create ISP', async (body) => { await call('/isps', { method: 'POST', body }); toast('ISP created'); reload(); }),
         edit: ({ id }) => modal('Edit ISP', [
           { name: 'name', label: 'Business name', value: find(id).name, required: true, wide: true },
           { name: 'phone', label: 'Phone', value: find(id).phone }, { name: 'email', label: 'Email', type: 'email', value: find(id).email },
+          planSelect(find(id).plan),
           { name: 'password', label: 'New password (leave blank to keep)', type: 'password', autocomplete: 'new-password', wide: true },
         ], 'Save', (body) => patch(id, body, 'ISP updated')),
+        async billing({ id }) {
+          const b = await call(`/isps/${id}/statement`);
+          modal(`${find(id).name}: ${b.month}`, [
+            { name: 'amount', label: `Record a payment (${b.currency})`, type: 'number', step: 'any', value: b.balance > 0 ? b.balance : '', required: true, wide: true, hint: `Due ${b.due} · Paid ${b.paid} · Balance ${b.balance}${b.plan ? ` · ${b.plan.name}` : ' · no billing package'}` },
+            { name: 'note', label: 'Note (receipt number, method)', maxlength: 100, wide: true },
+          ], 'Record payment', async (body) => { await call(`/isps/${id}/payments`, { method: 'POST', body }); toast('Payment recorded'); reload(); });
+        },
         async open({ id }) {
           const { token } = await call(`/isps/${id}/login`, { method: 'POST' });
           sessionStorage.setItem('nx-isp-token', token);
@@ -61,23 +71,25 @@ const staffViews = (call, reload) => {
         },
         toggle: ({ id }) => patch(id, { active: !find(id).active }, 'Status changed'),
         async remove({ id }) {
-          if (confirm(`Delete ${find(id).name} with all routers, packages, vouchers and records?`)) { await call(`/isps/${id}`, { method: 'DELETE' }); reload(); }
+          if (await ask(`Delete ${find(id).name} with all routers, packages, vouchers and records?`, 'Delete ISP', true)) { await call(`/isps/${id}`, { method: 'DELETE' }); reload(); }
         },
       },
     },
     packages: {
       group: 'Manage', title: 'Packages', icon: 'box',
       async render() {
-        const data = await call('/packages');
-        ({ packages, isps: ispNames } = data);
-        return panel('All packages', table(['ISP', 'Name', 'Type', 'Price', 'Duration', 'Speed', 'Status', ''], packages.map((p) => [
-          esc(p.ispName), ...packageCells(p, ''), actionButton('Edit', 'edit', { id: p._id }) + actionButton('Delete', 'remove', { id: p._id }, true),
-        ]), 'No packages yet.'), `<span>${searchBox}</span><button data-do="add">New package</button>`);
+        ({ plans } = await call('/plans'));
+        return panel('Billing packages: what ISPs pay for this system', table(['Name', 'Monthly fee', 'Hotspot sales', 'Per PPPoE client', 'ISPs', 'New ISPs', ''], plans.map((p) => [
+          `<b>${esc(p.name)}</b><br><span class="muted">${esc(p.description)}</span>`, esc(money(p.monthlyFee, p.currency)), `${p.hotspotPercent}%`,
+          esc(money(p.pppoeFee, p.currency)), p.isps, p.isDefault ? badge('default', 'on') : '',
+          actionButton('Edit', 'edit', { id: p._id }) + actionButton('Delete', 'remove', { id: p._id }, true),
+        ]), 'No billing packages yet. Create one, then assign it to ISPs.'), '<button data-do="add">New package</button>')
+          + '<div class="card muted">Amounts are worked out per calendar month. Record payments from ISPs → Billing.</div>';
       },
       actions: {
-        add: () => savePackage(),
-        edit: ({ id }) => savePackage(packages.find((p) => p._id === id)),
-        async remove({ id }) { if (confirm('Delete this package and its unused vouchers?')) { await call(`/packages/${id}`, { method: 'DELETE' }); reload(); } },
+        add: () => savePlan(),
+        edit: ({ id }) => savePlan(plans.find((p) => p._id === id)),
+        async remove({ id }) { if (await ask('Delete this billing package?', 'Delete', true)) { await call(`/plans/${id}`, { method: 'DELETE' }); reload(); } },
       },
     },
     routers: {

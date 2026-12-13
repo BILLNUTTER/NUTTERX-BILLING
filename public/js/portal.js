@@ -2,46 +2,84 @@ const q = new URLSearchParams(location.search);
 const key = encodeURIComponent(q.get('r') || '');
 const mac = q.get('mac') || '';
 const ip = q.get('ip') || '';
+const preview = q.has('preview'); // shown inside the dashboard, nothing is sent to the server
 const device = !!(mac && ip);
 const box = $('#box');
-let info, ticker, leave;
+let info, ticker, leave, theme;
 
 // Loading an outside page makes the phone notice it is online and leave the sign-in screen
 const onlineUrl = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
   ? 'http://captive.apple.com/hotspot-detect.html'
   : 'http://www.google.com/';
 
-function show(html) { clearInterval(ticker); clearTimeout(leave); box.innerHTML = html; }
-const card = (html) => show(`<div class="card center">${html}</div>`);
+function show(html) { clearInterval(ticker); clearTimeout(leave); closeSheet(); box.innerHTML = html; }
+const card = (html) => show(`<div class="pbox center">${html}</div>`);
 const post = (path, body) => api(`/portal/${key}/${path}`, { method: 'POST', body: { ...body, mac, ip } });
 
-function home(message = '') {
-  const items = info.packages.map((p) => `<div class="card pkg"><div><b>${esc(p.name)}</b>
-      <span class="muted">${esc(duration(p.durationValue, p.durationUnit))} · ${esc(speed(p.downMbps, p.upMbps))}</span></div>
-      <div><span class="price">${p.price ? esc(money(p.price, info.currency)) : 'Free'}</span>
-      ${p.price
-    ? (info.portal.showVoucher ? '<button class="small ghost" data-voucher>Use voucher</button>' : '<span class="badge warn">Payment coming soon</span>')
-    : `<button class="small" data-package="${esc(p.id)}">Connect free</button>`}</div></div>`).join('');
-  show(`${message ? `<div class="card center error" role="alert">${esc(message)}</div>` : ''}
-    ${device ? '' : '<div class="card center muted">Preview only: join the hotspot WiFi to connect.</div>'}
-    ${items || '<div class="card center">No packages are available right now.</div>'}
-    ${info.portal.showVoucher ? `<form class="card" id="voucher"><label>Have a voucher code?
-      <input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="Enter code" required></label>
-      <button style="width:100%">Connect with voucher</button></form>` : ''}`);
+function paint() {
+  const p = info.portal;
+  theme = THEMES.find((t) => t.id === p.theme) || THEMES[THEMES.length - 1];
+  document.body.className = `pt t-${theme.id}`;
+  document.body.style.setProperty('--accent', p.color);
+  document.title = `${info.isp} WiFi`;
+  $('#name').textContent = p.title || info.isp;
+  $('#welcome').textContent = p.welcome;
+}
 
-  box.querySelectorAll('[data-package]').forEach((b) => { b.onclick = () => start(b, 'connect', { package: b.dataset.package }); });
-  box.querySelectorAll('[data-voucher]').forEach((b) => { b.onclick = () => { $('#voucher input').focus(); $('#voucher').scrollIntoView(); }; });
+const closeSheet = () => $('.sheet')?.remove();
+// Paid packages: enter a voucher for now
+function sheet(pkg) {
+  closeSheet();
+  const price = money(pkg.price, info.currency);
+  const el = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'sheet' }));
+  el.innerHTML = info.portal.showVoucher
+    ? `<form><h2>${esc(pkg.name)} · ${esc(price)}</h2><p class="muted">Pay ${esc(price)} to get a code, then enter it here.</p>
+        <label>Voucher code<input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" required></label>
+        <button>Connect</button><button type="button" class="ghost" data-close>Cancel</button></form>`
+    : `<div><h2>${esc(pkg.name)} · ${esc(price)}</h2><p>Online payment is coming soon.${info.phone ? ` Call ${esc(info.phone)}.` : ''}</p>
+        <button type="button" class="ghost" data-close>Close</button></div>`;
+  el.onclick = (e) => { if (e.target === el || e.target.closest('[data-close]')) closeSheet(); };
+  const form = $('form', el);
+  if (form) form.onsubmit = (e) => { e.preventDefault(); start(e.submitter, 'voucher', { code: form.elements.code.value }); };
+  $('input', el)?.focus();
+}
+
+function home(message = '') {
+  const p = info.portal;
+  const steps = p.showSteps ? p.steps.split('\n').filter(Boolean) : [];
+  const items = info.packages.map((x, i) => `<button class="pkg" data-i="${i}">
+      <span><b>${esc(x.name)}</b><small>${esc(duration(x.durationValue, x.durationUnit))}${x.downMbps ? ` · ${x.downMbps} Mbps` : ''}${x.devices > 1 ? ` · ${x.devices} devices` : ''}</small></span>
+      <span><span class="price">${x.price ? esc(money(x.price, info.currency)) : 'Free'}</span>${x.price ? '' : '<span class="get">Connect free</span>'}</span></button>`).join('');
+  show(`${message ? `<div class="pbox center" role="alert"><b>${esc(message)}</b></div>` : ''}
+    ${device || preview ? '' : '<div class="pbox center muted">Preview only: join the hotspot WiFi to connect.</div>'}
+    ${steps.length ? `<div class="pbox steps"><h2>How to connect</h2><ol>${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+      ${info.phone ? `<p class="care">Customer care: ${esc(info.phone)}</p>` : ''}</div>` : ''}
+    ${items ? `<div class="packs ${theme.layout}">${items}</div>` : '<div class="pbox center">No packages are available right now.</div>'}
+    ${p.showVoucher || info.packages.some((x) => x.devices > 1) ? `<form class="pbox" id="voucher"><label>Have a voucher or sharing code?
+      <input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="Enter code" required></label>
+      <button style="width:100%">Connect with code</button></form>` : ''}
+    ${!steps.length && info.phone ? `<p class="center muted">Need help? Call ${esc(info.phone)}</p>` : ''}`);
+
+  if (preview) return;
+  box.querySelectorAll('.pkg').forEach((b) => {
+    b.onclick = () => {
+      const x = info.packages[b.dataset.i];
+      if (x.price) return sheet(x);
+      b.querySelector('.get').textContent = 'Connecting…';
+      start(b, 'connect', { package: x.id });
+    };
+  });
   if ($('#voucher')) $('#voucher').onsubmit = (e) => { e.preventDefault(); start(e.submitter, 'voucher', { code: e.target.elements.code.value }); };
 }
 
 async function start(button, path, body) {
   button.disabled = true;
+  button.classList.add('busy');
   try {
     const session = await post(path, body);
     // the router needs a few seconds to pick up a reconnect
     follow(session, path === 'reconnect' && session.status === 'active' ? 8000 : 0);
-  }
-  catch (err) { home(err.message); }
+  } catch (err) { home(err.message); }
 }
 
 const clock = (secs) => {
@@ -59,14 +97,16 @@ function follow(s, leaveAfter = 0) {
     card('<div class="spin"></div><h2>Connecting you…</h2><p class="muted">This takes a few seconds.</p>');
     leave = setTimeout(async () => {
       try { follow(await api(`/portal/${key}/session/${s.id}`), 3000); } catch { follow(s); }
-    }, 2000);
+    }, 1500);
   } else if (s.status === 'active') {
     // use the server's clock so a wrong phone clock does not matter
     const end = Date.now() + (new Date(s.expiresAt) - new Date(s.now));
     card(`<div class="tick">✓</div><h2>Connected successfully</h2><p class="muted">${esc(s.packageName)}</p>
       <div class="timer" id="left"></div><p class="muted">Time remaining</p>
       <a class="btn" href="${onlineUrl}">Start browsing</a>
-      ${device ? '<button class="ghost" id="again">No internet? Reconnect</button>' : ''}`);
+      ${s.joinCode ? `<p class="muted">To add another device, join this WiFi on it and enter</p><p class="code">${esc(s.joinCode)}</p><p class="muted">${s.used} of ${s.devices} devices connected</p>` : ''}
+      ${device ? '<button class="ghost" id="change">Choose another package</button><button class="ghost" id="again">No internet? Reconnect</button>' : ''}`);
+    if ($('#change')) $('#change').onclick = () => home('A new package replaces the one you have now.');
     if ($('#again')) $('#again').onclick = (e) => start(e.target, 'reconnect', {});
     const tick = () => {
       const secs = Math.max(0, Math.round((end - Date.now()) / 1000));
@@ -83,15 +123,20 @@ function follow(s, leaveAfter = 0) {
   }
 }
 
-(async () => {
-  try {
-    info = await api(`/portal/${key}?mac=${encodeURIComponent(mac)}`);
-    document.documentElement.style.setProperty('--accent', info.portal.color);
-    document.documentElement.style.setProperty('--accent-dark', info.portal.color);
-    document.title = `${info.isp} WiFi`;
-    $('#name').textContent = info.isp;
-    $('#welcome').textContent = info.portal.welcome;
-    $('#support').textContent = info.phone ? `Need help? Call ${info.phone}` : '';
-    info.session ? follow(info.session) : home();
-  } catch (err) { card(`<p class="error">${esc(err.message)}</p>`); }
-})();
+if (preview) {
+  addEventListener('message', (e) => {
+    if (e.origin !== location.origin) return;
+    info = e.data;
+    paint();
+    home();
+  });
+  parent.postMessage('portal-ready', location.origin);
+} else {
+  (async () => {
+    try {
+      info = await api(`/portal/${key}?mac=${encodeURIComponent(mac)}`);
+      paint();
+      info.session ? follow(info.session) : home();
+    } catch (err) { card(`<p>${esc(err.message)}</p>`); }
+  })();
+}

@@ -4,6 +4,8 @@ const router = express.Router();
 const { Isp, Package, Router, Session, Client, Command } = require('../models');
 const { sweep } = require('../sessions');
 const mikrotik = require('../mikrotik');
+const usage = require('../usage');
+const { hub } = require('../config');
 
 router.param('token', async (req, res, next, token) => {
   req.nas = await Router.findOne({ token });
@@ -23,19 +25,21 @@ router.get('/poll/:token', async (req, res) => {
 
   // resend anything not confirmed in time
   const pending = (await Command.find({ router: nas._id }).sort('createdAt'))
-    .filter((c) => !c.sentAt || Date.now() - c.sentAt > (c.type === 'apply' ? 90000 : 20000));
+    .filter((c) => !c.sentAt || Date.now() - c.sentAt > (['apply', 'tunnel'].includes(c.type) ? 90000 : 20000));
 
   let script = '';
   for (const command of pending) {
     let part;
-    if (command.type === 'apply') {
-      if (script) break; // a port setup runs on its own
+    if (command.type === 'apply' || command.type === 'tunnel') {
+      if (script) break; // a file setup runs on its own
       part = mikrotik.applyCommand(nas, command);
     } else if (command.type === 'ppp') {
       const client = await Client.findById(command.client);
       const pkg = client && (await Package.findById(client.package));
       if (!client || !pkg) { await command.deleteOne(); continue; }
       part = mikrotik.pppScript(nas, command, client, pkg);
+    } else if (command.type === 'sharing') {
+      part = mikrotik.sharingScript(nas, command);
     } else if (command.type === 'ppp-remove') {
       part = mikrotik.pppScript(nas, command);
     } else {
@@ -48,19 +52,20 @@ router.get('/poll/:token', async (req, res) => {
     script += part;
     command.sentAt = new Date();
     await command.save();
-    if (command.type === 'apply') break;
+    if (command.type === 'apply' || command.type === 'tunnel') break;
   }
 
-  const stale = !nas.reportedAt || Date.now() - nas.reportedAt > 30000;
-  const report = stale ? mikrotik.reportScript(nas) : '';
-  if (script.length + report.length <= 3900) script += report;
+  const add = (part) => { if (script.length + part.length <= 3900) script += part; };
+  if (usage.due(nas)) add(mikrotik.usageScript(nas));
+  if (!nas.reportedAt || Date.now() - nas.reportedAt > 30000) add(mikrotik.reportScript(nas));
   res.type('text').send(script);
 });
 
 router.get('/apply/:token/:id', async (req, res) => {
-  const command = await Command.findOne({ _id: req.params.id, router: req.nas._id, type: 'apply' });
+  const command = await Command.findOne({ _id: req.params.id, router: req.nas._id, type: { $in: ['apply', 'tunnel'] } });
   if (!command) return res.type('text').send('# nothing to apply\n');
-  res.type('text').send(mikrotik.applyScript(req.nas, command));
+  if (command.type === 'tunnel' && !hub.enabled) return res.type('text').send('# remote access is off\n');
+  res.type('text').send(command.type === 'tunnel' ? mikrotik.tunnelScript(req.nas, command) : mikrotik.applyScript(req.nas, command));
 });
 
 // Ports, resources and signed-in PPPoE users, one "X|..." line each
@@ -74,8 +79,22 @@ router.post('/report/:token', express.text({ type: () => true, limit: '50kb' }),
   const info = rows.find((r) => r[0] === 'I');
   if (info) req.nas.info = { version: info[1], board: info[2], uptime: info[3], cpu: info[4] };
   req.nas.pppOnline = rows.filter((r) => r[0] === 'A').map((r) => r[1]).slice(0, 2000);
+  req.nas.lanIps = rows.filter((r) => r[0] === 'L' && !/^(nx-|ether1$)/.test(r[2]) && !wan.has(r[2])).map((r) => String(r[1]).split('/')[0]).slice(0, 5);
   req.nas.reportedAt = new Date();
   await req.nas.save();
+  res.type('text').send('ok');
+});
+
+router.post('/usage/:token', express.text({ type: () => true, limit: '200kb' }), async (req, res) => {
+  usage.received(req.nas);
+  await usage.record(req.nas, req.body);
+  await req.nas.save();
+  res.type('text').send('ok');
+});
+
+router.post('/wgkey/:token', express.text({ type: () => true, limit: '1kb' }), async (req, res) => {
+  const key = String(req.body || '').trim();
+  if (/^[A-Za-z0-9+/]{43}=$/.test(key)) { req.nas.wgKey = key; await req.nas.save(); }
   res.type('text').send('ok');
 });
 
@@ -88,7 +107,7 @@ router.get('/ack/:token/:id/:ok', async (req, res) => {
       if (ok) {
         session.status = 'active';
         session.startedAt = new Date();
-        session.expiresAt = new Date(Date.now() + session.minutes * 60000);
+        session.expiresAt = session.expiresAt || new Date(Date.now() + session.minutes * 60000);
       } else {
         session.status = 'failed';
       }

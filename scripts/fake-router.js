@@ -13,15 +13,29 @@ const bridges = { ether1: '', ether2: 'bridge', ether3: 'bridge', ether4: 'bridg
 const report = () => Object.entries(bridges).map(([n, b]) => `P|${n}|${n.startsWith('wlan') ? 'wlan' : 'ether'}|${b}|${n === 'ether1' || n === 'ether2'}`)
   .concat('W|ether1', 'I|7.16 (stable)|RB951Ui (simulated)|1d2h|7').join('\n');
 
+const online = new Map(); // key -> counters, to fake traffic
+const post = (path, body) => fetch(`${base}/${path}/${token}`, { method: 'POST', body });
+
 async function run(script) {
-  if (script.includes('/api/router/report/')) await fetch(`${base}/report/${token}`, { method: 'POST', body: report() });
+  if (script.includes('/api/router/report/')) await post('report', `${report()}\nL|192.168.88.1/24|bridge`);
+  if (script.includes('/api/router/usage/')) {
+    for (const c of online.values()) { c.up += 100000 + Math.random() * 200000; c.down += 500000 + Math.random() * 2000000; }
+    await post('usage', [...online].map(([key, c]) => `${key}|${Math.round(c.up)}|${Math.round(c.down)}`).join('\n'));
+  }
   const apply = script.match(/\/apply\/[a-f0-9]+\/([a-f0-9]+)/);
   if (apply) {
-    console.log('Applying port setup');
+    console.log('Importing a setup file');
     const file = await (await fetch(`${base}/apply/${token}/${apply[1]}`)).text();
-    for (const name of Object.keys(bridges)) if (bridges[name].startsWith('nx-')) bridges[name] = 'bridge';
-    for (const [, bridge, name] of file.matchAll(/bridge port add bridge=(nx-\w+) interface="([^"]+)"/g)) bridges[name] = bridge;
+    if (file.includes('/interface wireguard')) await post('wgkey', `${'A'.repeat(43)}=`);
+    else {
+      for (const name of Object.keys(bridges)) if (bridges[name].startsWith('nx-')) bridges[name] = 'bridge';
+      for (const [, bridge, name] of file.matchAll(/bridge port add bridge=(nx-\w+) interface="([^"]+)"/g)) bridges[name] = bridge;
+    }
     return run(file);
+  }
+  for (const [, name] of script.matchAll(/hotspot user add name="([^"]+)"/g)) online.set(`H|${name}`, { up: 0, down: 0 });
+  for (const [, name, off] of script.matchAll(/ppp secret add name="([^"]+)"[^\n]*disabled=(\w+)/g)) {
+    if (off === 'no') online.set(`E|${name}`, { up: 0, down: 0 }); else online.delete(`E|${name}`);
   }
   for (const [, id] of script.matchAll(/\/ack\/[a-f0-9]+\/([a-f0-9]+)\/1"/g)) {
     console.log('Command done');

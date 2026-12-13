@@ -5,6 +5,7 @@ const PATHS = {
   users: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21a7 7 0 0114 0M17 4a4 4 0 010 7M18 15a7 7 0 014 6', screen: 'M7 2h10v20H7zM11 18h2',
   gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
   list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', help: 'M12 22a10 10 0 100-20 10 10 0 000 20zM9 9a3 3 0 116 0c0 2-3 2-3 4M12 17h.01',
+  chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', card: 'M3 5h18v14H3zM3 10h18M7 15h4',
   building: 'M4 21V3h11v18M15 9h5v12M2 21h20M8 7h3M8 11h3M8 15h3',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
@@ -43,12 +44,27 @@ function toast(message, bad = false) {
 function field({ name, label, type = 'text', value = '', options, hint, wide, ...rest }) {
   const attrs = Object.entries(rest).map(([k, v]) => (v === true ? k : v === false ? '' : `${k}="${esc(v)}"`)).join(' ');
   const hintHtml = hint ? `<span class="muted">${esc(hint)}</span>` : '';
-  if (type === 'checkbox') return `<label class="${wide ? 'wide' : ''}"><input type="checkbox" name="${name}" ${value ? 'checked' : ''}>${esc(label)}</label>`;
+  if (type === 'checkbox') return `<label data-field="${name}" class="${wide ? 'wide' : ''}"><input type="checkbox" name="${name}" ${value ? 'checked' : ''}>${esc(label)}</label>`;
   const control = options
     ? `<select name="${name}" ${attrs}>${options.map(([v, text]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>`
     : `<input name="${name}" type="${type}" value="${esc(value)}" ${attrs}>`;
-  return `<label class="${wide ? 'wide' : ''}">${esc(label)}${control}${hintHtml}</label>`;
+  return `<label data-field="${name}" class="${wide ? 'wide' : ''}">${esc(label)}${control}${hintHtml}</label>`;
 }
+
+// Our own "are you sure" box; resolves to true or false
+const ask = (message, ok = 'Yes, continue', danger = false) => new Promise((resolve) => {
+  closeModal();
+  const overlay = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'overlay' }));
+  overlay.innerHTML = `<div class="card modal confirm" role="alertdialog" aria-modal="true"><p>${esc(message)}</p>
+    <div class="foot"><button type="button" class="ghost" data-no>Cancel</button><button type="button" class="${danger ? 'red' : ''}" data-yes>${esc(ok)}</button></div></div>`;
+  overlay.addEventListener('click', (e) => {
+    const yes = !!e.target.closest('[data-yes]');
+    if (!yes && e.target !== overlay && !e.target.closest('[data-no]')) return;
+    overlay.remove();
+    resolve(yes);
+  });
+  $('[data-yes]', overlay).focus();
+});
 
 // Read a form; checkboxes become true/false
 const formData = (form) => {
@@ -58,7 +74,7 @@ const formData = (form) => {
 };
 
 const closeModal = () => document.querySelector('.overlay')?.remove();
-function modal(title, fields, submitLabel, onSubmit) {
+function modal(title, fields, submitLabel, onSubmit, onRender) {
   closeModal();
   const overlay = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'overlay' }));
   overlay.innerHTML = `<form class="card modal" role="dialog" aria-modal="true"><h2>${esc(title)}</h2>
@@ -72,25 +88,75 @@ function modal(title, fields, submitLabel, onSubmit) {
     try { await onSubmit(formData(e.target)); closeModal(); }
     catch (err) { overlay.querySelector('.error').textContent = err.message; button.disabled = false; }
   });
+  onRender?.(overlay.querySelector('form'));
   overlay.querySelector('input,select')?.focus();
 }
 
-// The package form is the same for ISPs and the admin
-function packageFields(p = {}, extra = []) {
-  return [
-    ...extra,
-    ...(p._id ? [] : [{ name: 'type', label: 'Package for', value: p.type || 'hotspot', wide: true, options: [['hotspot', 'Hotspot (WiFi captive portal)'], ['pppoe', 'PPPoE (home, fixed wire)']] }]),
-    { name: 'name', label: 'Package name', value: p.name, maxlength: 40, required: true },
-    { name: 'price', label: 'Price (0 = free)', type: 'number', value: p.price ?? 0, min: 0, step: 'any', required: true },
-    { name: 'durationValue', label: 'Duration', type: 'number', value: p.durationValue ?? 1, min: 1, required: true },
-    { name: 'durationUnit', label: 'Unit', value: p.durationUnit || (p.type === 'pppoe' ? 'months' : 'hours'), options: ['minutes', 'hours', 'days', 'weeks', 'months'].map((u) => [u, u]) },
-    { name: 'downMbps', label: 'Download limit (Mbps)', type: 'number', value: p.downMbps ?? 0, min: 0, step: 'any', hint: '0 = no limit' },
-    { name: 'upMbps', label: 'Upload limit (Mbps)', type: 'number', value: p.upMbps ?? 0, min: 0, step: 'any', hint: '0 = no limit' },
-    { name: 'cooldownMinutes', label: 'Free packages: wait before reuse (minutes)', type: 'number', value: p.cooldownMinutes ?? 0, min: 0, wide: true, hint: '0 = a device can use it again straight away' },
-    { name: 'active', label: 'Active (hotspot packages are shown on the captive portal)', type: 'checkbox', value: p.active ?? true, wide: true },
-  ];
+/* Packages */
+const DURATIONS = {
+  hotspot: [['30m', '30 minutes'], ['1h', '1 hour'], ['2h', '2 hours'], ['3h', '3 hours'], ['6h', '6 hours'], ['12h', '12 hours'],
+    ['1d', '1 day'], ['2d', '2 days'], ['3d', '3 days'], ['1w', '1 week'], ['2w', '2 weeks'], ['1mo', '1 month'], ['custom', 'Custom…']],
+  pppoe: [['1w', '1 week'], ['2w', '2 weeks'], ['1mo', '1 month'], ['2mo', '2 months'], ['3mo', '3 months'], ['6mo', '6 months'], ['12mo', '12 months'], ['custom', 'Custom…']],
+};
+const SHORT = { minutes: 'm', hours: 'h', days: 'd', weeks: 'w', months: 'mo' };
+const rateText = (mbps) => (mbps > 0 && mbps < 1 ? `${Math.round(mbps * 1000)}k` : `${mbps || 0}M`);
+const speedText = (p) => (p.upMbps || p.downMbps ? `${rateText(p.upMbps)}/${rateText(p.downMbps)}` : '');
+
+function packageForm(p, type, onSubmit) {
+  const kind = p?.type || type;
+  const code = p ? `${p.durationValue}${SHORT[p.durationUnit]}` : kind === 'pppoe' ? '1mo' : '1h';
+  const preset = DURATIONS[kind].some(([v]) => v === code);
+  modal(`${p ? 'Edit' : 'New'} ${kind === 'pppoe' ? 'PPPoE' : 'hotspot'} package`, [
+    { name: 'name', label: 'Package name', value: p?.name, maxlength: 40, required: true },
+    { name: 'price', label: 'Price (0 = free)', type: 'number', value: p?.price ?? (kind === 'pppoe' ? '' : 0), min: 0, step: 'any', required: true },
+    { name: 'duration', label: 'Duration', value: preset ? code : 'custom', options: DURATIONS[kind] },
+    { name: 'speed', label: 'Upload / Download', value: p ? speedText(p) : '', placeholder: '3M/3M', autocomplete: 'off', hint: 'Type 3M and the / appears. Blank = no limit.' },
+    { name: 'customDuration', label: 'Custom duration', value: p && !preset ? `${p.durationValue} ${p.durationUnit}` : '', placeholder: '45m, 5h, 10d, 3 weeks', wide: true },
+    ...(kind === 'hotspot' ? [
+      { name: 'devices', label: 'Number of devices', type: 'number', value: p?.devices ?? 1, min: 1, max: 50, required: true },
+      { name: 'cooldownMinutes', label: 'Free package: wait before reuse (minutes)', type: 'number', value: p?.cooldownMinutes ?? 0, min: 0, hint: '0 = can be used again at once' },
+    ] : []),
+    { name: 'active', label: kind === 'pppoe' ? 'Active' : 'Show on the captive portal', type: 'checkbox', value: p?.active ?? true, wide: true },
+  ], 'Save package', (body) => onSubmit({ ...body, type: kind }), (form) => {
+    const show = (name, on) => { const el = form.querySelector(`[data-field=${name}]`); if (el) el.hidden = !on; };
+    const update = () => {
+      show('customDuration', form.elements.duration.value === 'custom');
+      show('cooldownMinutes', form.elements.price.value !== '' && Number(form.elements.price.value) === 0);
+    };
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    form.elements.speed.addEventListener('input', (e) => {
+      if (e.inputType?.startsWith('delete')) return;
+      const v = e.target.value.replace(/m/g, 'M').replace(/K/g, 'k');
+      e.target.value = /^\d+(\.\d+)?[Mk]$/.test(v) ? `${v}/` : v;
+    });
+    update();
+  });
 }
+
+const packageHead = (type) => ['Name', 'Price', 'Duration', 'Upload/Download', ...(type === 'hotspot' ? ['Devices'] : []), 'Status'];
 const packageCells = (p, currency) => [
-  `<b>${esc(p.name)}</b>`, badge(p.type === 'pppoe' ? 'PPPoE' : 'Hotspot'), p.price ? esc(money(p.price, currency)) : badge('Free', 'on'),
-  esc(duration(p.durationValue, p.durationUnit)), esc(speed(p.downMbps, p.upMbps)), p.active ? badge('active', 'on') : badge('hidden'),
+  `<b>${esc(p.name)}</b>`, p.price ? esc(money(p.price, currency)) : badge('Free', 'on'),
+  esc(duration(p.durationValue, p.durationUnit)), esc(speedText(p) || 'No limit'), ...(p.type === 'pppoe' ? [] : [p.devices || 1]),
+  p.active ? badge('active', 'on') : badge('hidden'),
 ];
+
+/* Data, time and live speed */
+const bytes = (n) => {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = n > 0 ? Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024))) : 0;
+  return `${(n / 1024 ** i || 0).toFixed(i ? 1 : 0)} ${units[i]}`;
+};
+const hours = (secs) => (secs < 3600 ? `${Math.round(secs / 60)} min` : `${(secs / 3600).toFixed(1)} h`);
+
+function liveGraph(points) {
+  if (points.length < 2) return '<div class="empty">Waiting for traffic readings. They arrive every few seconds while this page is open and the user is online.</div>';
+  const max = Math.max(0.1, ...points.flatMap((p) => [p.down, p.up]));
+  const line = (key) => points.map((p, i) => `${(i / (points.length - 1)) * 600},${170 - (p[key] / max) * 160}`).join(' ');
+  const now = points[points.length - 1];
+  return `<p><span class="key down"></span> Download <b>${now.down.toFixed(2)} Mbps</b> &nbsp; <span class="key up"></span> Upload <b>${now.up.toFixed(2)} Mbps</b></p>
+    <svg class="graph" viewBox="0 0 600 175" preserveAspectRatio="none" role="img" aria-label="Live speed graph">
+      <line x1="0" y1="10" x2="600" y2="10"/><line x1="0" y1="90" x2="600" y2="90"/><line x1="0" y1="170" x2="600" y2="170"/>
+      <polyline class="down" points="${line('down')}"/><polyline class="up" points="${line('up')}"/></svg>
+    <p class="muted">Top line = ${max.toFixed(2)} Mbps</p>`;
+}

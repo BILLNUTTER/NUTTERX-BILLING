@@ -1,99 +1,121 @@
 // ISP dashboard views. Each view returns HTML; "actions" handle buttons; "forms" handle inline forms.
-const ISP_HELP = `
-<div class="card"><h2>Getting started</h2><ol>
-<li><b>Packages:</b> create what you sell. A free test package is already there.</li>
-<li><b>Routers:</b> add your MikroTik and paste the command into Winbox → New Terminal. Then tick the ports for Hotspot and PPPoE.</li>
-<li><b>Home clients:</b> create a PPPoE package, then add the customer under PPPoE clients.</li>
-<li><b>Captive portal:</b> choose your colour, welcome message and support phone (in Settings).</li>
-<li><b>Vouchers:</b> generate codes for paid packages and hand them to customers who pay cash.</li></ol></div>
-<div class="card"><h2>Router problems</h2>
-<p><b>"Host is unreachable" or timeout:</b> the router cannot reach the billing server. Check the server address and its firewall.</p>
-<p><b>Router stays offline:</b> run <code>/system script run nutterx-poll</code> and check <code>/log print</code>.</p>
-<p><b>Speed limit not applied:</b> run <code>/ip firewall filter print where action=fasttrack-connection</code>. The FastTrack rule must be disabled. Reconnect the phone after changing a package.</p>
-<p><b>Restore the router's own login page:</b> <code>/ip hotspot profile reset-html-directory</code></p></div>
-<div class="card"><h2>Good to know</h2>
-<p>Changing a package affects new connections only.</p><p>Free packages connect at once. Paid packages need a voucher until online payment is added.</p>
-<p>Before changing a router, back it up: <code>/export file=before-nutterx</code></p></div>`;
+const topic = (title, body) => `<details><summary>${title}</summary>${body}</details>`;
+const ISP_HELP = `<h2>How to</h2>
+${topic('Connect my router', '<p>Routers → <b>Add router</b>. Copy the command and paste it in Winbox → New Terminal. Port choices appear when the router connects.</p>')}
+${topic('Choose ports', '<p>Tick <b>Hotspot</b> for WiFi customers and <b>PPPoE</b> for home cables. Ports you leave unticked have normal internet. Do not tick the port you manage the router from.</p>')}
+${topic('Create a package', '<p>Packages → pick Hotspot or PPPoE → New package. Price 0 means free. Speed is upload/download, for example 3M/5M.</p>')}
+${topic('Sell to a WiFi customer', '<p>Vouchers → Generate → Print. Give the customer a code when they pay. They enter it on the WiFi page.</p>')}
+${topic('Add a home customer', '<p>PPPoE clients → New client. Type the same username and password into their home router. Press <b>Renew</b> when they pay.</p>')}
+${topic('Change how the WiFi page looks', '<p>Captive portal → tap a design to preview it → <b>Use this design</b>.</p>')}
+<h2 style="margin-top:22px">Something is wrong</h2>
+${topic('Router shows offline', '<p>Check the router has power and internet. It comes back online by itself.</p>')}
+${topic('Customer paid but has no internet', '<p>Ask them to rejoin the WiFi and press <b>No internet? Reconnect</b>. Check the voucher under Vouchers → Used codes.</p>')}
+${topic('Speed limit not working', '<p>Limits apply to new connections. Disconnect the customer under Users and let them connect again.</p>')}
+${topic('A port shows "not applied"', '<p>That port has the billing computer or the internet cable on it. Choose a different port.</p>')}`;
 
-const ispViews = (call, me, reload) => {
+let onPortalReady;
+addEventListener('message', (e) => { if (e.origin === location.origin && e.data === 'portal-ready') onPortalReady?.(); });
+
+const ispViews = (call, me, reload, repaint) => {
   const cur = () => me().currency;
-  const savePackage = (p) => modal(p ? 'Edit package' : 'New package', packageFields(p), 'Save package', async (body) => {
+  let tab = 'hotspot';
+  const savePackage = (p) => packageForm(p, tab, async (body) => {
     await call(p ? `/packages/${p._id}` : '/packages', { method: p ? 'PUT' : 'POST', body });
     toast('Package saved');
     reload();
   });
+  const userLink = (kind, id, text) => `<a href="#/user/${kind}/${id}">${esc(text)}</a>`;
   const sessionRows = (sessions) => sessions.map((s) => [
-    esc(s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
+    userLink('hotspot', s._id, s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
     ['active', 'pending'].includes(s.status) ? actionButton('Disconnect', 'kick', { id: s._id }, true) : '',
   ]);
   const sessionHead = ['Device', 'IP', 'Package', 'Router', 'Status', 'Started', 'Ends', ''];
-  const kick = async ({ id }) => { await call(`/sessions/${id}/disconnect`, { method: 'POST' }); reload(); };
+  const kick = async ({ id }) => { await call(`/sessions/${id}/disconnect`, { method: 'POST' }); toast('Disconnected'); await reload(); };
   const block = async (mac, on) => { await call('/customers/block', { method: 'POST', body: { mac, block: on } }); toast(on ? 'Device blocked' : 'Device unblocked'); reload(); };
 
   let packages = [];
   let voucherPackages = [];
   let clientData;
-  const routerUi = { id: undefined, editing: false, showScript: false }; // what the router page is showing
+  const ui = new Map(); // per router: editing ports, showing the script
+  const uiOf = (id) => { if (!ui.has(id)) ui.set(id, { editing: false, showScript: false }); return ui.get(id); };
+  let days = 7;
+  let routerData = [];
+  let design = {};
+  // send the choices to the preview frame
+  const sendPreview = () => {
+    const frame = $('.preview iframe');
+    const form = $('[data-form=portal]');
+    if (!frame || !form) return;
+    const { name, phone, currency } = me();
+    const shown = (packages || []).filter((p) => p.active && p.type !== 'pppoe').sort((a, b) => a.price - b.price).map((p) => ({ ...p, id: p._id }));
+    frame.contentWindow.postMessage({ isp: name, phone, currency, portal: { ...formData(form), theme: design.theme }, packages: shown }, location.origin);
+  };
+  onPortalReady = sendPreview;
+  let routerFilter = '';
 
   const routerState = (r) => (!r.online ? badge(r.lastSeen ? 'offline' : 'waiting', r.lastSeen ? 'off' : 'warn') : badge('online', 'on'))
     + (r.configStatus === 'new' && r.lastSeen ? ` ${badge('needs port setup', 'warn')}` : r.configStatus === 'applying' ? ` ${badge('applying', 'warn')}` : r.configStatus === 'failed' ? ` ${badge('setup failed', 'off')}` : '');
   const commandBox = (r) => `<p class="muted">Paste into the MikroTik terminal (Winbox → New Terminal). Keep it private.</p><pre>${esc(r.command)}</pre>
     ${actionButton('Copy command', 'copy', { text: r.command })}`;
 
-  async function routerList() {
-    const { routers } = await call('/routers');
-    const cards = routers.map((r) => `<div class="card"><div class="head"><h2>${esc(r.name)} ${routerState(r)}</h2>
-      <a class="btn" href="#/routers/${r.id}">${r.configStatus === 'new' ? 'Set up' : 'Manage'}</a></div>
-      <p class="muted">${esc(r.info?.board || 'Model not known yet')} · Billing ports: ${esc(r.ports.map((p) => p.name).join(', ') || 'none')} · Last seen: ${when(r.lastSeen)}</p></div>`).join('');
-    return `<div class="head"><p class="muted">Link each MikroTik once, then choose its ports here.</p><button data-do="add">Add router</button></div>
-      ${cards || '<div class="card empty">No routers yet. Add your first one.</div>'}`;
-  }
-
-  function portForm(view, r) {
-    view.live = false; // do not redraw while ports are being ticked
+  function portForm(r) {
     const chosen = new Map(r.ports.map((p) => [p.name, p]));
     const rows = r.interfaces.map((i) => {
       const port = chosen.get(i.name) || {};
-      const box = (use, label) => `<input type="checkbox" data-use="${use}" aria-label="${label} on ${esc(i.name)}" ${port[use] ? 'checked' : ''} ${i.wan ? 'disabled' : ''}>`;
+      const box = (use, label, disabled) => `<input type="checkbox" data-use="${use}" aria-label="${label} on ${esc(i.name)}" ${port[use] ? 'checked' : ''} ${disabled ? 'disabled' : ''}>`;
       return `<tr data-port="${esc(i.name)}"><td><b>${esc(i.name)}</b></td><td>${i.type === 'ether' ? 'Cable port' : 'Wireless'}</td>
         <td>${i.wan ? badge('internet (WAN)', 'warn') : i.running ? badge('in use', 'on') : badge('nothing connected')}</td>
-        <td>${box('hotspot', 'Hotspot')}</td><td>${box('pppoe', 'PPPoE')}</td></tr>`;
+        <td>${box('hotspot', 'Hotspot', i.wan)}</td><td>${box('pppoe', 'PPPoE', i.wan || i.type !== 'ether')}</td></tr>`;
     }).join('');
-    return `<form class="card" data-form="ports" data-id="${r.id}"><h2>Choose your billing ports</h2>
-      <p class="muted"><b>Hotspot</b>: devices see the captive portal. <b>PPPoE</b>: home customers sign in with a username and password. A port with neither tick keeps open internet.</p>
+    return `<form data-form="ports" data-id="${r.id}"><h3>Choose your billing ports</h3>
+      <p class="muted"><b>Hotspot</b>: devices see the captive portal. <b>PPPoE</b>: home customers sign in (cable ports only). A port with neither tick keeps open internet.</p>
       <div class="table"><table><thead><tr><th>Port</th><th>Type</th><th>Cable / link</th><th>Hotspot</th><th>PPPoE</th></tr></thead><tbody>${rows}</tbody></table></div>
       <p class="muted">Leave the port you manage the router through unticked. The port with the billing server is never moved.</p>
-      <button>Save and apply</button> ${r.configStatus === 'new' ? '' : '<button type="button" class="ghost" data-do="cancel">Cancel</button>'}</form>`;
+      <button>Save and apply</button> ${r.configStatus === 'new' ? '' : actionButton('Cancel', 'cancel', { id: r.id })}</form>`;
   }
 
-  async function routerPage(view, id) {
-    const { router: r, users, clients } = await call(`/routers/${id}`);
-    const header = `<div class="head"><h2><a href="#/routers">← Routers</a> / ${esc(r.name)} ${routerState(r)}</h2></div>`;
-    if (!r.lastSeen) return `${header}<div class="card"><h2>Link this router</h2>${commandBox(r)}
-      <p class="muted"><span class="badge warn">waiting</span> This page moves to port setup as soon as the router connects.</p></div>${actionButton('Delete router', 'remove', { id }, true)}`;
-    if (!r.interfaces.length) return `${header}<div class="card center"><div class="spin"></div><p>Reading the router's ports…</p>
-      <p class="muted">If this stays for more than a minute, check that the router is online.</p></div>`;
-    if (routerUi.editing || r.configStatus === 'new') return header + portForm(view, r);
+  function remoteBox(r) {
+    const local = r.lanIps.length ? `On the router's own network: <code>${esc(r.lanIps[0])}</code>` : '';
+    let away;
+    if (r.remote.address) away = `From anywhere: <code>${esc(r.remote.address)}</code> ${actionButton('Copy', 'copy', { text: r.remote.address })}
+      ${r.remote.ready ? '' : `${badge('setting up', 'warn')} <span class="muted">waiting for the router</span>`}`;
+    else if (r.remote.available) away = actionButton('Enable remote Winbox', 'remote', { id: r.id });
+    else away = '<span class="muted">Remote Winbox is not set up on this system yet. Ask NUTTERX.</span>';
+    return `<h3>Winbox access</h3><p>${away}</p><p class="muted">${local} · Sign in with your router's own username and password. Use a strong password.</p>`;
+  }
 
-    const chosen = new Map(r.ports.map((p) => [p.name, p]));
-    const portRows = r.interfaces.map((i) => {
-      const p = chosen.get(i.name);
-      const applied = !p || (p.hotspot ? i.bridge === 'nx-hotspot' : i.bridge === 'nx-pppoe');
-      const use = [p?.hotspot && 'Hotspot', p?.pppoe && 'PPPoE'].filter(Boolean).join(' + ');
-      return [`<b>${esc(i.name)}</b>`, i.wan ? badge('WAN', 'warn') : p ? badge(use, 'on') : badge('open internet'),
-        i.running ? badge('in use', 'on') : badge('nothing connected'),
-        applied || r.configStatus === 'applying' ? '' : badge('not applied', 'warn')];
-    });
-    return `${header}
-      ${r.configStatus === 'applying' ? '<div class="card"><span class="badge warn">applying</span> Sending your port choices to the router. This takes up to a minute.</div>' : ''}
-      ${r.configStatus === 'failed' ? '<div class="card"><span class="badge off">setup failed</span> The router reported an error. Check <code>/log print</code> on the router, then change the ports or re-provision.</div>' : ''}
-      <div class="stats">${stat('Hotspot users online', users)}${stat('PPPoE clients', clients, `${r.pppOnline.length} online`)}
-      ${stat('CPU load', r.info?.cpu ? `${r.info.cpu}%` : '-')}${stat('Uptime', r.info?.uptime || '-')}</div>
-      ${panel('Ports', table(['Port', 'Used for', 'Cable / link', ''], portRows, 'No ports reported.'), `<button data-do="ports">Change ports</button>`)}
-      ${panel('Router', `<p class="muted">Model: ${esc(r.info?.board || '-')} · RouterOS: ${esc(r.info?.version || '-')} · Last seen: ${when(r.lastSeen)}</p>
-        <a class="btn ghost" href="${esc(r.portalPath)}" target="_blank" rel="noopener">Preview captive portal</a>
-        ${actionButton(routerUi.showScript ? 'Hide script' : 'Re-provision', 'script')} ${actionButton('Delete router', 'remove', { id }, true)}
-        ${routerUi.showScript ? `<div style="margin-top:14px">${commandBox(r)}<p class="muted">Use this after resetting the router. Then use <b>Change ports → Save and apply</b>.</p></div>` : ''}`)}`;
+  function routerCard(r) {
+    const state = uiOf(r.id);
+    let body;
+    if (!r.lastSeen) body = `${commandBox(r)}<p class="muted">${badge('waiting', 'warn')} Port setup appears here as soon as the router connects.</p>`;
+    else if (!r.interfaces.length) body = '<div class="center"><div class="spin"></div><p>Reading the router\'s ports…</p></div>';
+    else if (state.editing || r.configStatus === 'new') body = portForm(r);
+    else {
+      const chosen = new Map(r.ports.map((p) => [p.name, p]));
+      const rows = r.interfaces.map((i) => {
+        const p = chosen.get(i.name);
+        const applied = !p || r.configStatus === 'applying' || (p.hotspot ? i.bridge === 'nx-hotspot' : i.bridge === 'nx-pppoe');
+        const use = [p?.hotspot && 'Hotspot', p?.pppoe && 'PPPoE'].filter(Boolean).join(' + ');
+        return [`<b>${esc(i.name)}</b>`, i.wan ? badge('WAN', 'warn') : p ? badge(use, 'on') : badge('open internet'),
+          i.running ? badge('in use', 'on') : badge('nothing connected'), applied ? '' : badge('not applied', 'warn')];
+      });
+      body = `${r.configStatus === 'applying' ? `<p>${badge('applying', 'warn')} Sending your choices to the router. This takes up to a minute.</p>` : ''}
+        ${r.configStatus === 'failed' ? `<p>${badge('setup failed', 'off')} Check <code>/log print</code> on the router, then change the ports again.</p>` : ''}
+        <div class="stats">${stat('Hotspot users online', r.users)}${stat('PPPoE clients', r.clients, `${r.pppOnline.length} online`)}
+          ${stat('CPU load', r.info?.cpu ? `${r.info.cpu}%` : '-')}${stat('Uptime', r.info?.uptime || '-')}</div>
+        <div class="head"><h3>Ports</h3>${actionButton('Change ports', 'ports', { id: r.id })}</div>
+        ${table(['Port', 'Used for', 'Cable / link', ''], rows, 'No ports reported.')}
+        <h3 style="margin-top:18px">Hotspot sharing</h3>
+        <label><input type="checkbox" data-change="sharing" data-id="${r.id}" ${r.allowSharing ? 'checked' : ''}>Allow hotspot users to share their connection with other devices</label>
+        <p class="muted">Untick to stop phones from turning on their own hotspot for others. It works for most devices, not all.</p>
+        ${remoteBox(r)}`;
+    }
+    return `<div class="card" data-router="${r.id}"><div class="head"><h2>${esc(r.name)} ${routerState(r)}</h2></div>
+      <p class="muted">${esc(r.info?.board || 'Model not known yet')}${r.info?.version ? ` · RouterOS ${esc(r.info.version)}` : ''} · Last seen: ${when(r.lastSeen)}</p>${body}
+      <hr>${r.lastSeen ? `<a class="btn ghost" href="${esc(r.portalPath)}" target="_blank" rel="noopener">Preview captive portal</a>
+        ${actionButton(state.showScript ? 'Hide script' : 'Re-provision', 'script', { id: r.id })}` : ''}
+      ${actionButton('Delete router', 'remove', { id: r.id }, true)}
+      ${r.lastSeen && state.showScript ? `<div style="margin-top:14px">${commandBox(r)}<p class="muted">Use this after resetting the router, then <b>Change ports → Save and apply</b>.</p></div>` : ''}</div>`;
   }
 
   function clientForm(c) {
@@ -146,22 +168,34 @@ const ispViews = (call, me, reload) => {
     },
     routers: {
       group: 'Network', title: 'Routers', icon: 'router', live: true,
-      async render(id) {
-        this.live = true;
-        if (id !== routerUi.id) Object.assign(routerUi, { id, editing: false, showScript: false });
-        return id ? routerPage(this, id) : routerList();
+      async render() {
+        ({ routers: routerData } = await call('/routers'));
+        return this.local();
       },
+      local: () => `<div class="head"><p class="muted">Every router is managed right here.</p><button data-do="add">Add router</button></div>
+        ${routerData.map(routerCard).join('') || '<div class="card empty">No routers yet. Add your first one.</div>'}`,
       actions: {
         add: () => modal('Add router', [{ name: 'name', label: 'Router name', required: true, maxlength: 40, wide: true }], 'Add router',
-          async (body) => { const { id } = await call('/routers', { method: 'POST', body }); location.hash = `#/routers/${id}`; }),
-        async copy({ text }) { await copy(text); toast('Command copied'); },
-        ports() { routerUi.editing = true; reload(); },
-        cancel() { routerUi.editing = false; reload(); },
-        script() { routerUi.showScript = !routerUi.showScript; reload(); },
+          async (body) => { await call('/routers', { method: 'POST', body }); reload(); }),
+        async copy({ text }) { await copy(text); toast('Copied'); },
+        ports({ id }) { uiOf(id).editing = true; repaint(); },
+        cancel({ id }) { uiOf(id).editing = false; repaint(); },
+        script({ id }) { uiOf(id).showScript = !uiOf(id).showScript; repaint(); },
+        async remote({ id }) { await call(`/routers/${id}/remote`, { method: 'POST' }); toast('Setting up remote access…'); reload(); },
         async remove({ id }) {
-          if (!confirm('Delete this router and its connection history?')) return;
+          if (!(await ask('Delete this router and its connection history?', 'Delete router', true))) return;
           await call(`/routers/${id}`, { method: 'DELETE' });
-          location.hash = '#/routers';
+          reload();
+        },
+      },
+      changes: {
+        async sharing({ id }, box) {
+          const allow = box.checked; // shown at once; put back if saving fails
+          routerData.find((r) => r.id === id).allowSharing = allow;
+          toast(allow ? 'Sharing allowed' : 'Sharing blocked');
+          try { await call(`/routers/${id}/sharing`, { method: 'PUT', body: { allow } }); }
+          catch (err) { routerData.find((r) => r.id === id).allowSharing = !allow; box.checked = !allow; throw err; }
+          box.blur();
         },
       },
       forms: {
@@ -169,12 +203,29 @@ const ispViews = (call, me, reload) => {
           const ports = [...form.querySelectorAll('[data-port]')].map((row) => ({
             name: row.dataset.port, hotspot: $('[data-use=hotspot]', row).checked, pppoe: $('[data-use=pppoe]', row).checked,
           }));
-          if (!confirm('Apply these ports now? Devices on the changed ports will disconnect for a moment.')) return;
+          if (!(await ask('Apply these ports now? Devices on the changed ports will disconnect for a moment.', 'Apply ports'))) return;
           await call(`/routers/${form.dataset.id}/ports`, { method: 'PUT', body: { ports } });
-          routerUi.editing = false;
+          uiOf(form.dataset.id).editing = false;
           toast('Sending to the router…');
           reload();
         },
+      },
+    },
+    user: {
+      hidden: true, parent: 'active', title: 'User profile', live: true,
+      async render(kind, id) {
+        const { user: u, live, totals, days: rows, history } = await call(`/profile-of/${kind}/${id}`);
+        const facts = [['Package', u.packageName || '-'], ['Router', u.router], ...(u.kind === 'hotspot' ? [['IP', u.ip]] : [['PPPoE username', u.username]]),
+          ['Started', when(u.startedAt)], ['Ends', when(u.expiresAt)]];
+        return `<div class="head"><h2><a href="#/${u.kind === 'hotspot' ? 'active' : 'clients'}">← Back</a> / ${esc(u.title)}
+            ${u.online ? badge('online', 'on') : badge('offline')} ${statusBadge(u.status)}</h2></div>
+          <div class="stats">${stat('Downloaded', bytes(totals.down))}${stat('Uploaded', bytes(totals.up))}${stat('Time online', hours(totals.seconds))}</div>
+          ${panel('Live usage', liveGraph(live))}
+          ${panel('Details', table(['', ''], facts.map(([k, v]) => [esc(k), esc(v)]), ''))}
+          ${panel('Usage by day', table(['Day', 'Package', 'Download', 'Upload', 'Time'],
+            rows.map((r) => [esc(r.day), esc(r.packageName || '-'), bytes(r.down), bytes(r.up), hours(r.seconds)]), 'No usage recorded yet.'))}
+          ${u.kind === 'hotspot' ? panel('Connections', table(['Package', 'Status', 'Started', 'Ends'],
+            history.map((h) => [esc(h.packageName || '-'), statusBadge(h.status), when(h.startedAt), when(h.expiresAt)]), 'None.')) : ''}`;
       },
     },
     clients: {
@@ -185,7 +236,7 @@ const ispViews = (call, me, reload) => {
         const state = (c) => (c.suspended ? badge('suspended', 'off') : c.expired ? badge('expired', 'off') : badge('active', 'on'));
         const link = (c) => (c.sync === 'ok' ? (c.online ? badge('online', 'on') : badge('offline')) : c.sync === 'failed' ? badge('router error', 'off') : badge('sending', 'warn'));
         return panel('Home clients (PPPoE)', table(['Customer', 'Username', 'Package', 'Router', 'Account', 'Connection', 'Expires', ''], data.clients.map((c) => [
-          `<b>${esc(c.name)}</b><br><span class="muted">${esc([c.phone, c.location].filter(Boolean).join(' · '))}</span>`,
+          `<b>${userLink('pppoe', c._id, c.name)}</b><br><span class="muted">${esc([c.phone, c.location].filter(Boolean).join(' · '))}</span>`,
           esc(c.username), esc(c.packageName), esc(c.routerName), state(c), link(c), when(c.expiresAt),
           actionButton('Renew', 'renew', { id: c._id }) + actionButton('Edit', 'edit', { id: c._id })
             + actionButton(c.suspended ? 'Resume' : 'Suspend', 'suspend', { id: c._id, value: !c.suspended })
@@ -198,27 +249,34 @@ const ispViews = (call, me, reload) => {
         edit: ({ id }) => clientForm(clientData.clients.find((c) => c._id === id)),
         async renew({ id }) {
           const c = clientData.clients.find((x) => x._id === id);
-          if (!confirm(`Renew ${c.name} for one more period of ${c.packageName}?`)) return;
+          if (!(await ask(`Renew ${c.name} for one more period of ${c.packageName}?`, 'Renew'))) return;
           await call(`/clients/${id}/renew`, { method: 'POST' });
           toast('Renewed');
           reload();
         },
         async suspend({ id, value }) { await call(`/clients/${id}/suspend`, { method: 'POST', body: { suspended: value === 'true' } }); reload(); },
-        async remove({ id }) { if (confirm('Delete this client and remove the login from the router?')) { await call(`/clients/${id}`, { method: 'DELETE' }); reload(); } },
+        async remove({ id }) { if (await ask('Delete this client and remove the login from the router?', 'Delete client', true)) { await call(`/clients/${id}`, { method: 'DELETE' }); reload(); } },
       },
     },
     packages: {
       group: 'Sales', title: 'Packages', icon: 'box',
       async render() {
         ({ packages } = await call('/packages'));
-        return panel('Packages', table(['Name', 'Type', 'Price', 'Duration', 'Speed', 'Status', ''],
-          packages.map((p) => [...packageCells(p, cur()), actionButton('Edit', 'edit', { id: p._id }) + actionButton('Delete', 'remove', { id: p._id }, true)]),
-          'No packages yet.'), '<button data-do="add">New package</button>');
+        return this.local();
+      },
+      local() {
+        const list = packages.filter((p) => (p.type || 'hotspot') === tab);
+        const tabs = `<div class="tabs" role="tablist">${[['hotspot', 'Hotspot'], ['pppoe', 'PPPoE']].map(([v, label]) =>
+          `<button role="tab" aria-selected="${tab === v}" data-do="tab" data-type="${v}">${label} (${packages.filter((p) => (p.type || 'hotspot') === v).length})</button>`).join('')}</div>`;
+        return tabs + panel(tab === 'pppoe' ? 'PPPoE packages (home)' : 'Hotspot packages (WiFi)', table([...packageHead(tab), ''],
+          list.map((p) => [...packageCells(p, cur()), actionButton('Edit', 'edit', { id: p._id }) + actionButton('Delete', 'remove', { id: p._id }, true)]),
+          'No packages here yet.'), `<button data-do="add">New ${tab === 'pppoe' ? 'PPPoE' : 'hotspot'} package</button>`);
       },
       actions: {
+        tab: ({ type }) => { tab = type; repaint(); },
         add: () => savePackage(),
         edit: ({ id }) => savePackage(packages.find((p) => p._id === id)),
-        async remove({ id }) { if (confirm('Delete this package and its unused vouchers?')) { await call(`/packages/${id}`, { method: 'DELETE' }); reload(); } },
+        async remove({ id }) { if (await ask('Delete this package and its unused vouchers?', 'Delete package', true)) { await call(`/packages/${id}`, { method: 'DELETE' }); reload(); } },
       },
     },
     vouchers: {
@@ -248,32 +306,90 @@ const ispViews = (call, me, reload) => {
       group: 'Sales', title: 'Customers', icon: 'users',
       async render() {
         const { customers } = await call('/customers');
-        return panel('Customers (by device)', table(['Device', 'Visits', 'Last package', 'First seen', 'Last seen', 'Status', ''], customers.map((c) => [
-          esc(c.mac), c.visits, esc(c.lastPackage || '-'), when(c.firstSeen), when(c.lastSeen),
+        return panel('Customers', table(['Device', 'IP', 'Visits', 'Last package', 'First seen', 'Last seen', 'Status', ''], customers.map((c) => [
+          `${esc(c.mac)}${c.macs.length > 1 ? ` <span class="muted">+${c.macs.length - 1}</span>` : ''}`, esc(c.ip || '-'), c.visits, esc(c.lastPackage || '-'), when(c.firstSeen), when(c.lastSeen),
           c.blocked ? badge('blocked', 'off') : c.online ? badge('online', 'on') : badge('offline'),
-          c.blocked ? actionButton('Unblock', 'unblock', { mac: c.mac }) : actionButton('Block', 'block', { mac: c.mac }, true),
+          c.blocked ? actionButton('Unblock', 'unblock', { mac: c.macs.join(',') }) : actionButton('Block', 'block', { mac: c.macs.join(',') }, true),
         ]), 'No customers yet.'), `<span>${searchBox}</span><button class="ghost" data-do="blockMac">Block a device</button>`);
       },
       actions: {
-        block: ({ mac }) => confirm(`Block ${mac}?`) && block(mac, true),
+        async block({ mac }) { if (await ask(`Block ${mac.split(',')[0]}?`, 'Block', true)) await block(mac, true); },
         unblock: ({ mac }) => block(mac, false),
         blockMac: () => modal('Block a device', [{ name: 'mac', label: 'MAC address', placeholder: 'AA:BB:CC:11:22:33', required: true, wide: true }], 'Block', ({ mac }) => block(mac, true)),
+      },
+    },
+    analytics: {
+      group: 'Insights', title: 'Analytics', icon: 'chart',
+      async render() {
+        const d = await call(`/analytics?days=${days}&router=${routerFilter}`);
+        const pick = (name, value, options) => `<select data-change="${name}" aria-label="${name}">${options.map(([v, t]) => `<option value="${v}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+        const usageCols = (g) => [g.connections, bytes(g.down), bytes(g.up), hours(g.seconds)];
+        const cols = ['Connections', 'Download', 'Upload', 'Time'];
+        return `<div class="filters">${pick('days', days, [[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days'], [365, 'Last year']])}
+            ${pick('router', routerFilter, [['', 'All routers'], ...d.routers.map((r) => [r.id, r.name])])}</div>
+          <div class="stats">${stat('Connections', d.totals.connections)}${stat('Users', d.totals.users)}${stat('Data used', bytes(d.totals.down + d.totals.up))}
+            ${stat('Time online', hours(d.totals.seconds))}${stat('Voucher sales', money(d.totals.sales, cur()))}</div>
+          ${panel('By package', table(['Package', 'Users', ...cols, 'Sales'], d.packages.map((g) => [esc(g.name), g.users, ...usageCols(g), esc(money(g.sales, cur()))]), 'No activity in this period.'))}
+          ${panel('By router', table(['Router', 'Users', ...cols, 'Sales'], d.byRouter.map((g) => [esc(g.name), g.users, ...usageCols(g), esc(money(g.sales, cur()))]), 'No activity in this period.'))}
+          ${panel('Package usage per user', table(['User', 'Router', 'Package', ...cols], d.byUser.map((g) => [esc(g.name), esc(g.router), esc(g.packageName), ...usageCols(g)]), 'No activity in this period.'), searchBox)}`;
+      },
+      changes: {
+        days(_, el) { days = Number(el.value); reload(); },
+        router(_, el) { routerFilter = el.value; reload(); },
+      },
+    },
+    subscription: {
+      group: 'Account', title: 'My subscription', icon: 'card',
+      async render() {
+        const b = await call('/subscription');
+        const amount = (n) => money(n, b.currency);
+        return `<div class="stats">${stat('Package', b.plan?.name || 'Not assigned')}${stat(`Due for ${b.month}`, amount(b.due))}${stat('Paid this month', amount(b.paid))}${stat('Balance', amount(b.balance))}</div>
+          ${panel('How this month is worked out', (b.plan?.description ? `<p class="muted">${esc(b.plan.description)}</p>` : '') + table(['Item', 'Amount'], b.lines.map((l) => [esc(l.label), esc(amount(l.amount))]), 'Nothing is due yet.'))}
+          ${panel('Payments received', table(['Date', 'Amount', 'Note'], b.payments.map((p) => [when(p.createdAt), esc(amount(p.amount)), esc(p.note)]), 'No payments recorded yet.'))}
+          <p class="muted">Pay NUTTERX directly for now. Your payment appears here once it is recorded.</p>`;
       },
     },
     portal: {
       group: 'Account', title: 'Captive portal', icon: 'screen',
       async render() {
-        const { portal, phone } = me();
-        const { routers } = await call('/routers');
-        return `<form class="card" data-form="portal"><h2>Portal design</h2><div class="fields">
-          ${field({ name: 'welcome', label: 'Welcome message', value: portal.welcome, maxlength: 160, wide: true })}
-          ${field({ name: 'color', label: 'Brand colour', type: 'color', value: portal.color })}
-          ${field({ name: 'showVoucher', label: 'Show the voucher box', type: 'checkbox', value: portal.showVoucher })}</div>
-          <button>Save design</button></form>
-          ${panel('Preview', `<p class="muted">Support phone shown to customers: ${esc(phone || 'not set')} (change it in Settings).</p>
-            ${routers.length ? `<a class="btn ghost" target="_blank" rel="noopener" href="${esc(routers[0].portalPath)}">Open captive portal preview</a>` : 'Add a router to preview the portal.'}`)}`;
+        const { portal } = me();
+        ({ packages } = await call('/packages'));
+        design = { ...portal };
+        const thumb = (t) => `<button type="button" class="design" data-do="pick" data-id="${t.id}" aria-pressed="${t.id === design.theme}">
+          <div class="thumb pt t-${t.id}" style="--accent:${t.color}"><i></i><div class="mini ${t.layout}">${'<span></span>'.repeat(t.layout === 'list' ? 4 : 6)}</div></div>
+          <b>${t.name}</b><small>${t.about}</small></button>`;
+        return `<div class="designer"><div>
+          <div class="card"><h2>1. Choose a design</h2><div class="gallery">${THEMES.map(thumb).join('')}</div>
+            <div class="pickbar"><button type="button" class="ghost" data-do="see">See preview</button><button form="portal-form">Use this design</button></div></div>
+          <form class="card" id="portal-form" data-form="portal" data-input="preview"><h2>2. Make it yours</h2><div class="fields">
+            ${field({ name: 'title', label: 'Heading', value: portal.title, maxlength: 40, placeholder: me().name })}
+            ${field({ name: 'color', label: 'Button colour', type: 'color', value: portal.color })}
+            ${field({ name: 'welcome', label: 'Welcome message', value: portal.welcome, maxlength: 160, wide: true })}
+            <label class="wide">Instructions, one step per line<textarea name="steps" rows="4" maxlength="720">${esc(portal.steps)}</textarea></label>
+            ${field({ name: 'showSteps', label: 'Show the instructions', type: 'checkbox', value: portal.showSteps })}
+            ${field({ name: 'showVoucher', label: 'Show the voucher box', type: 'checkbox', value: portal.showVoucher })}</div>
+            <button>Use this design</button> <span class="muted">Customers see it after you save.</span></form></div>
+          <div class="preview"><p class="muted">Live preview with your packages</p><iframe title="Captive portal preview" src="/portal.html?preview=1"></iframe></div></div>`;
       },
-      forms: { async portal(body) { await call('/portal', { method: 'PUT', body }); toast('Portal updated'); reload(true); } },
+      actions: {
+        see: () => $('.preview').scrollIntoView({ behavior: 'smooth' }),
+        pick({ id }) {
+          const form = $('[data-form=portal]');
+          design.theme = id;
+          form.elements.color.value = THEMES.find((t) => t.id === id).color;
+          form.dataset.dirty = '1';
+          document.querySelectorAll('.design').forEach((d) => d.setAttribute('aria-pressed', d.dataset.id === id));
+          sendPreview();
+        },
+      },
+      inputs: { preview: () => sendPreview() },
+      forms: {
+        async portal(body) {
+          await call('/portal', { method: 'PUT', body: { ...body, theme: design.theme } });
+          toast('Saved. Customers now see this design.');
+          await reload(true);
+        },
+      },
     },
     settings: {
       group: 'Account', title: 'Settings', icon: 'gear',

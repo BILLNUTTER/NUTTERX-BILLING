@@ -6,6 +6,8 @@ const app = $('#app');
 let token = sessionStorage.getItem(store);
 let views, current, me, timer;
 let drawing = 0;
+const cache = new Map(); // last copy of each page, shown at once while fresh data loads
+let painted = '';
 
 const call = async (path, opts = {}) => {
   try {
@@ -27,6 +29,7 @@ async function copy(text) {
 
 function logout() {
   clearInterval(timer);
+  cache.clear();
   closeModal();
   sessionStorage.removeItem(store);
   token = null;
@@ -61,7 +64,7 @@ function showLogin() {
 
 function shell() {
   let group = '';
-  const links = Object.entries(views).map(([id, v]) => {
+  const links = Object.entries(views).filter(([, v]) => !v.hidden).map(([id, v]) => {
     const head = v.group !== group ? `<h4>${(group = v.group)}</h4>` : '';
     return `${head}<a class="nav" href="#/${id}" data-view="${id}">${icon(v.icon)}${v.title}</a>`;
   }).join('');
@@ -69,7 +72,7 @@ function shell() {
       <div class="who"><div id="who"></div><button id="out">Sign out</button></div></nav>
     <div class="main">${me?.asAdmin ? `<div class="banner">You are viewing this ISP account as admin. <button class="small" id="back">Return to admin</button></div>` : ''}
       <header class="top"><button class="ghost small menu" id="menu" aria-label="Menu">☰</button><h1 id="title"></h1><span class="muted" id="sub"></span></header>
-      <div class="content" id="view"></div></div></div>`;
+      <div class="content" id="view"></div></div><div class="shade"></div></div>`;
   whoami();
 }
 
@@ -79,23 +82,59 @@ function whoami() {
   $('#sub').textContent = role === 'staff' ? 'NUTTERX admin' : name;
 }
 
+const route = () => {
+  const [name, ...params] = location.hash.slice(2).split('/'); // for example #/user/hotspot/<id>
+  const id = name in views ? name : 'overview';
+  return { id, params, view: views[id], at: `${id}/${params.join('/')}` };
+};
+
+// Change the page only when something is different, keeping the search text
+function paint(html) {
+  const box = $('#view');
+  if (!box || html === painted) return;
+  const search = $('#view .search')?.value || '';
+  box.innerHTML = painted = html;
+  if (search && $('#view .search')) { $('#view .search').value = search; filter($('#view .search')); }
+}
+
+// Redraw from data already on screen, for buttons that need no server
+const repaint = () => { painted = ''; paint(current.local()); };
+
 // Draw the current page. Background refreshes are silent and never interrupt typing.
 async function draw(silent = false) {
-  const [name, param] = location.hash.slice(2).split('/'); // for example #/routers/<id>
-  const id = name in views ? name : 'overview';
-  const view = views[id];
+  const { params, view, at } = route();
   const mine = ++drawing;
   try {
-    const html = await view.render(param);
+    const html = await view.render(...params);
+    cache.set(at, html);
     if (mine !== drawing || !$('#view')) return;
     current = view;
-    const search = $('#view .search')?.value || '';
-    $('#view').innerHTML = html;
-    $('#title').textContent = view.title;
-    document.querySelectorAll('.side a.nav').forEach((a) => a.classList.toggle('active', a.dataset.view === id));
-    if (silent && search && $('#view .search')) { $('#view .search').value = search; filter($('#view .search')); }
+    if (!silent) painted = '';
+    paint(html);
   } catch (err) {
     if (!silent && token) toast(err.message, true);
+  }
+}
+
+// Switching pages reacts immediately, then fills in fresh data
+function go() {
+  const { id, view, at } = route();
+  closeModal();
+  $('.shell').classList.remove('open');
+  $('#title').textContent = view.title;
+  document.querySelectorAll('.side a.nav').forEach((a) => a.classList.toggle('active', a.dataset.view === (view.parent || id)));
+  current = view;
+  painted = '';
+  paint(cache.get(at) || '<div class="skeleton"></div><div class="skeleton tall"></div>');
+  scrollTo(0, 0);
+  return draw(true);
+}
+
+// Load the main lists in the background so the first visit is instant too
+async function warm() {
+  for (const id of role === 'staff' ? ['isps', 'packages', 'routers', 'sessions'] : ['active', 'routers', 'packages', 'clients', 'vouchers', 'customers']) {
+    if (!token || cache.has(`${id}/`)) continue;
+    try { cache.set(`${id}/`, await views[id].render()); } catch { return; }
   }
 }
 
@@ -106,8 +145,15 @@ function filter(input) {
 
 // After a change: redraw, and refresh the ISP's own details if asked
 async function reload(refreshMe = false) {
+  cache.clear();
   if (refreshMe && role === 'isp') { me = await call('/me'); whoami(); }
   await draw();
+}
+
+// Show that a button was pressed until its work is done
+async function busy(button, work) {
+  button?.classList.add('busy');
+  try { await work(); } catch (err) { toast(err.message, true); } finally { button?.classList.remove('busy'); }
 }
 
 app.addEventListener('click', async (e) => {
@@ -118,19 +164,29 @@ app.addEventListener('click', async (e) => {
     const key = sessionStorage.getItem('nx-billing-key');
     return location.assign(key ? `/?billing=${encodeURIComponent(key)}#/isps` : '/');
   }
-  if ($('.shell.open') && (e.target.closest('.side a') || !e.target.closest('.side'))) $('.shell').classList.remove('open');
+  if ($('.shell.open') && !e.target.closest('.side')) $('.shell').classList.remove('open');
   const button = e.target.closest('[data-do]');
-  if (!button) return;
-  try { await current.actions[button.dataset.do]({ ...button.dataset }); } catch (err) { toast(err.message, true); }
+  if (!button || button.classList.contains('busy')) return;
+  await busy(button, () => current.actions[button.dataset.do]({ ...button.dataset }));
 });
-app.addEventListener('input', (e) => { if (e.target.classList.contains('search')) filter(e.target); });
+app.addEventListener('change', async (e) => {
+  e.target.closest('[data-form]')?.setAttribute('data-dirty', '1'); // unsaved changes stop auto-refresh
+  const name = e.target.dataset.change;
+  if (!name) return;
+  try { await current.changes[name]({ ...e.target.dataset }, e.target); } catch (err) { toast(err.message, true); }
+});
+app.addEventListener('input', (e) => {
+  if (e.target.classList.contains('search')) return filter(e.target);
+  const form = e.target.closest('[data-input]');
+  if (form) { form.dataset.dirty = '1'; current.inputs[form.dataset.input](); }
+});
 app.addEventListener('submit', async (e) => {
   const form = e.target.closest('[data-form]');
   if (!form) return;
   e.preventDefault();
-  try { await current.forms[form.dataset.form](formData(form), form); } catch (err) { toast(err.message, true); }
+  await busy(e.submitter, () => current.forms[form.dataset.form](formData(form), form));
 });
-window.addEventListener('hashchange', () => { if (token && $('#view')) { closeModal(); draw(); } });
+window.addEventListener('hashchange', () => { if (token && $('#view')) go(); });
 
 async function start() {
   try {
@@ -138,13 +194,14 @@ async function start() {
   } catch (err) {
     return token ? logout() : undefined;
   }
-  views = role === 'staff' ? staffViews(call, reload) : ispViews(call, () => me, reload);
+  views = role === 'staff' ? staffViews(call, reload) : ispViews(call, () => me, reload, repaint);
   shell();
-  await draw();
+  await go();
+  warm();
   clearInterval(timer);
   timer = setInterval(() => {
-    const typing = document.activeElement?.matches('input,select,textarea');
-    if (current?.live && !typing && !$('.overlay')) draw(true);
+    const typing = document.activeElement?.matches('input:not([type=checkbox]),select,textarea');
+    if (current?.live && !typing && !$('.overlay') && !$('#view [data-dirty]') && !document.hidden) draw(true);
   }, 5000);
 }
 

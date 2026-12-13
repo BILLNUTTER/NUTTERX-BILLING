@@ -4,10 +4,11 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const os = require('os');
 const config = require('../config');
-const { Isp, Package, Voucher, Router, Session, Client, Command, Log } = require('../models');
+const { Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage } = require('../models');
 const { sign, requireRole, safeEqual, loginLimit } = require('../auth');
-const { isOnline, disconnect, syncClient, OPEN } = require('../sessions');
-const { readPackage, log, seedIsp, weekChart } = require('../lib');
+const { isOnline, disconnect, OPEN } = require('../sessions');
+const { statement } = require('../billing');
+const { log, seedIsp, weekChart, onePerClient } = require('../lib');
 
 router.post('/login', loginLimit, (req, res) => {
   const { key, username, password } = req.body;
@@ -26,16 +27,19 @@ const withIsp = (rows, isps) => {
   const names = new Map(isps.map((i) => [String(i._id), i.name]));
   return rows.map((r) => ({ ...r, ispName: names.get(String(r.isp)) || '-' }));
 };
-const ispList = () => Isp.find().select('name username active phone email createdAt').sort('-createdAt').lean();
+const ispList = () => Isp.find().select('name username active phone email createdAt plan currency').sort('-createdAt').lean();
 
 router.get('/overview', async (req, res) => {
   const [isps, routers, activeUsers, sessions, packages, chart, logs] = await Promise.all([
     ispList(), Router.find(), Session.countDocuments({ status: 'active' }),
-    Session.countDocuments({ status: { $ne: 'failed' } }), Package.countDocuments(), weekChart({}),
+    Session.countDocuments({ status: { $ne: 'failed' } }), Plan.countDocuments(), weekChart({}),
     Log.find().sort('-createdAt').limit(8).lean(),
   ]);
+  const bills = await Promise.all(isps.map(statement));
+  const total = (key) => Math.round(bills.reduce((n, b) => n + b[key], 0) * 100) / 100;
   res.json({
     stats: {
+      billed: total('due'), received: total('paid'),
       isps: isps.length, activeIsps: isps.filter((i) => i.active).length,
       routers: routers.length, online: routers.filter(isOnline).length, activeUsers, sessions, packages,
     },
@@ -48,7 +52,14 @@ router.get('/isps', async (req, res) => {
     ispList(), Router.find().select('isp').lean(), Session.find({ status: 'active' }).select('isp').lean(),
   ]);
   const count = (rows, id) => rows.filter((r) => String(r.isp) === String(id)).length;
-  res.json({ isps: isps.map((i) => ({ ...i, routers: count(routers, i._id), online: count(active, i._id) })) });
+  const plans = await Plan.find().lean();
+  res.json({
+    plans: plans.map((p) => ({ id: p._id, name: p.name })),
+    isps: await Promise.all(isps.map(async (i) => {
+      const bill = await statement(i);
+      return { ...i, routers: count(routers, i._id), online: count(active, i._id), planName: bill.plan?.name, balance: bill.balance, currency: bill.currency };
+    })),
+  });
 });
 
 router.post('/isps', async (req, res) => {
@@ -56,11 +67,16 @@ router.post('/isps', async (req, res) => {
   if (!String(name).trim() || !/^[a-z0-9._-]{3,30}$/i.test(username) || String(password).length < 6) {
     return res.status(400).json({ error: 'Enter a name, a username (3-30 letters or numbers) and a password of 6+ characters' });
   }
-  if (await Isp.exists({ username: String(username).toLowerCase() })) return res.status(409).json({ error: 'That username is taken' });
+  // "admin" marks our own actions in activity logs, so no ISP may use it
+  if (String(username).toLowerCase() === 'admin' || (await Isp.exists({ username: String(username).toLowerCase() }))) {
+    return res.status(409).json({ error: 'That username is taken' });
+  }
   const isp = await Isp.create({
     name: String(name).slice(0, 60), username, phone: String(phone).slice(0, 30), email: String(email).slice(0, 80),
     passwordHash: await bcrypt.hash(String(password), 10),
   });
+  const plan = (req.body.plan && (await Plan.findById(req.body.plan))) || (await Plan.findOne({ isDefault: true }));
+  if (plan) { isp.plan = plan._id; await isp.save(); }
   await seedIsp(isp, config.testMinutes);
   log(isp._id, 'admin', `Created ISP ${isp.name}`);
   res.status(201).json({ ok: true });
@@ -74,6 +90,7 @@ router.patch('/isps/:id', async (req, res) => {
   if (name !== undefined && String(name).trim()) isp.name = String(name).trim().slice(0, 60);
   if (phone !== undefined) isp.phone = String(phone).slice(0, 30);
   if (email !== undefined) isp.email = String(email).slice(0, 80);
+  if (req.body.plan !== undefined) isp.plan = req.body.plan ? (await Plan.findById(req.body.plan))?._id : null;
   if (password) {
     if (String(password).length < 6) return res.status(400).json({ error: 'Password needs 6+ characters' });
     isp.passwordHash = await bcrypt.hash(String(password), 10);
@@ -96,46 +113,76 @@ router.delete('/isps/:id', async (req, res) => {
   if (!isp) return res.status(404).json({ error: 'ISP not found' });
   const routers = await Router.find({ isp: isp._id });
   await Command.deleteMany({ router: { $in: routers.map((r) => r._id) } });
-  for (const Model of [Session, Client, Voucher, Package, Router, Log]) await Model.deleteMany({ isp: isp._id });
+  for (const Model of [Session, Client, Voucher, Package, Router, Log, Payment, Usage]) await Model.deleteMany({ isp: isp._id });
   await isp.deleteOne();
   log(null, 'admin', `Deleted ISP ${isp.name}`);
   res.json({ ok: true });
 });
 
-router.get('/packages', async (req, res) => {
-  const [isps, packages] = await Promise.all([ispList(), Package.find().sort('price').lean()]);
-  res.json({ packages: withIsp(packages, isps), isps: isps.map((i) => ({ id: i._id, name: i.name })) });
+/* Billing plans: what ISPs pay for this system */
+function readPlan(body) {
+  const num = (v) => Number(v || 0);
+  const data = {
+    name: String(body.name || '').trim().slice(0, 40), description: String(body.description || '').slice(0, 160),
+    currency: String(body.currency || 'KES').trim().toUpperCase(), monthlyFee: num(body.monthlyFee),
+    hotspotPercent: num(body.hotspotPercent), pppoeFee: num(body.pppoeFee), isDefault: !!body.isDefault,
+  };
+  const ok = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;
+  if (!data.name || !/^[A-Z]{3}$/.test(data.currency)) return { error: 'Enter a name and a 3-letter currency' };
+  if (!ok(data.monthlyFee, 1e7) || !ok(data.hotspotPercent, 100) || !ok(data.pppoeFee, 1e6)) return { error: 'Fees must be 0 or more, and the percent at most 100' };
+  return { data };
+}
+const onlyDefault = async (plan) => {
+  if (!plan.isDefault) return;
+  for (const other of await Plan.find({ _id: { $ne: plan._id }, isDefault: true })) { other.isDefault = false; await other.save(); }
+};
+
+router.get('/plans', async (req, res) => {
+  const [plans, isps] = await Promise.all([Plan.find().sort('createdAt').lean(), ispList()]);
+  res.json({ plans: plans.map((p) => ({ ...p, isps: isps.filter((i) => String(i.plan) === String(p._id)).length })) });
 });
 
-// isp = an ISP id, or "all" to add the same package to every ISP
-router.post('/packages', async (req, res) => {
-  const { data, error } = readPackage(req.body);
+router.post('/plans', async (req, res) => {
+  const { data, error } = readPlan(req.body);
   if (error) return res.status(400).json({ error });
-  const isps = req.body.isp === 'all' ? await Isp.find() : [await Isp.findById(req.body.isp)].filter(Boolean);
-  if (!isps.length) return res.status(400).json({ error: 'Create an ISP first, then choose it here' });
-  for (const isp of isps) {
-    await Package.create({ ...data, isp: isp._id });
-    log(isp._id, 'admin', `Added package ${data.name}`);
-  }
-  res.status(201).json({ added: isps.length });
+  await onlyDefault(await Plan.create(data));
+  log(null, 'admin', `Added billing package ${data.name}`);
+  res.status(201).json({ ok: true });
 });
 
-router.put('/packages/:id', async (req, res) => {
-  const { data, error } = readPackage(req.body);
+router.put('/plans/:id', async (req, res) => {
+  const { data, error } = readPlan(req.body);
   if (error) return res.status(400).json({ error });
-  delete data.type;
-  if (!(await Package.findOneAndUpdate({ _id: req.params.id }, data))) return res.status(404).json({ error: 'Package not found' });
-  for (const c of await Client.find({ package: req.params.id })) await syncClient(c);
+  const plan = await Plan.findById(req.params.id);
+  if (!plan) return res.status(404).json({ error: 'Package not found' });
+  Object.assign(plan, data);
+  await plan.save();
+  await onlyDefault(plan);
   res.json({ ok: true });
 });
 
-router.delete('/packages/:id', async (req, res) => {
-  if (await Client.exists({ package: req.params.id })) return res.status(409).json({ error: 'PPPoE clients are using this package' });
-  const pkg = await Package.findOneAndDelete({ _id: req.params.id });
-  if (!pkg) return res.status(404).json({ error: 'Package not found' });
-  await Voucher.deleteMany({ package: pkg._id, status: 'unused' });
-  log(pkg.isp, 'admin', `Deleted package ${pkg.name}`);
+router.delete('/plans/:id', async (req, res) => {
+  const plan = await Plan.findById(req.params.id);
+  if (!plan) return res.status(404).json({ error: 'Package not found' });
+  if (await Isp.exists({ plan: plan._id })) return res.status(409).json({ error: 'Move the ISPs on this package to another one first' });
+  await plan.deleteOne();
   res.json({ ok: true });
+});
+
+router.get('/isps/:id/statement', async (req, res) => {
+  const isp = await Isp.findById(req.params.id);
+  if (!isp) return res.status(404).json({ error: 'ISP not found' });
+  res.json(await statement(isp));
+});
+
+router.post('/isps/:id/payments', async (req, res) => {
+  const isp = await Isp.findById(req.params.id);
+  const amount = Number(req.body.amount);
+  if (!isp) return res.status(404).json({ error: 'ISP not found' });
+  if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 1e8) return res.status(400).json({ error: 'Enter the amount received' });
+  await Payment.create({ isp: isp._id, amount, note: String(req.body.note || '').slice(0, 100) });
+  log(isp._id, 'admin', `Recorded payment of ${amount} from ${isp.name}`);
+  res.status(201).json({ ok: true });
 });
 
 router.get('/routers', async (req, res) => {
@@ -147,7 +194,8 @@ router.get('/routers', async (req, res) => {
 
 router.get('/sessions', async (req, res) => {
   const [isps, sessions] = await Promise.all([ispList(), Session.find().sort('-createdAt').limit(200).select('-password').lean()]);
-  res.json({ sessions: withIsp(sessions, isps) });
+  const merged = isps.flatMap((i) => onePerClient(sessions.filter((s) => String(s.isp) === String(i._id))));
+  res.json({ sessions: withIsp(merged.sort((a, b) => b.createdAt - a.createdAt), isps) });
 });
 
 router.post('/sessions/:id/disconnect', async (req, res) => {

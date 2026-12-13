@@ -2,6 +2,9 @@ const { Schema, model } = require('mongoose');
 const ref = (name) => ({ type: Schema.Types.ObjectId, ref: name, required: true, index: true });
 const opts = { timestamps: true };
 
+// indexes keep the common lists fast as records grow
+const indexed = (schema, ...indexes) => { indexes.forEach((i) => schema.index(i)); return schema; };
+
 const Isp = model('Isp', new Schema({
   name: { type: String, required: true, trim: true },
   username: { type: String, required: true, unique: true, lowercase: true, trim: true },
@@ -13,9 +16,14 @@ const Isp = model('Isp', new Schema({
   portal: {
     welcome: { type: String, default: 'Fast, reliable WiFi. Pick a package to get online.' },
     color: { type: String, default: '#0f9d72' },
+    theme: { type: String, default: 'classic' },
+    title: { type: String, default: '' },
+    showSteps: { type: Boolean, default: true },
+    steps: { type: String, default: 'Tap your preferred package.\nEnter your voucher code.\nWait a few seconds to be connected.' },
     showVoucher: { type: Boolean, default: true },
   },
   blockedMacs: { type: [String], default: [] },
+  plan: { type: Schema.Types.ObjectId, ref: 'Plan' }, // what this ISP pays NUTTERX
   seeded: { type: Boolean, default: false }, // has the starter package
   // Kept only so that version 0.1 settings can be moved into a package
   testPlan: { name: String, minutes: Number, cooldownMinutes: Number, enabled: Boolean },
@@ -32,6 +40,7 @@ const Package = model('Package', new Schema({
   downMbps: { type: Number, default: 0 }, // 0 = no limit
   upMbps: { type: Number, default: 0 },
   cooldownMinutes: { type: Number, default: 0 }, // free packages: wait before the same device can reuse
+  devices: { type: Number, default: 1 }, // hotspot only: devices that can share one purchase
   active: { type: Boolean, default: true },
 }, opts));
 
@@ -56,13 +65,19 @@ const Router = model('Router', new Schema({
   interfaces: { type: [{ _id: false, name: String, type: { type: String }, bridge: String, running: Boolean, wan: Boolean }], default: [] },
   info: { version: String, board: String, uptime: String, cpu: String },
   pppOnline: { type: [String], default: [] },
+  lanIps: { type: [String], default: [] },
+  allowSharing: { type: Boolean, default: true }, // may hotspot users share to other devices
+  remote: { type: Boolean, default: false },      // remote Winbox tunnel requested
+  tunnelIndex: Number,
+  wgKey: String,
   reportedAt: Date,
+  usageAt: Date,
   token: { type: String, required: true, unique: true },     // secret, used by the router
   portalKey: { type: String, required: true, unique: true }, // public, used by the captive portal
   lastSeen: Date,
 }, opts));
 
-const Session = model('Session', new Schema({
+const Session = model('Session', indexed(new Schema({
   isp: ref('Isp'),
   router: ref('Router'),
   mac: { type: String, required: true },
@@ -76,12 +91,15 @@ const Session = model('Session', new Schema({
   minutes: Number,
   downMbps: Number,
   upMbps: Number,
-  source: { type: String, enum: ['free', 'voucher'], default: 'free' },
+  source: { type: String, enum: ['free', 'voucher', 'shared'], default: 'free' },
+  devices: { type: Number, default: 1 },
+  group: String,    // sessions sharing one purchase
+  joinCode: String, // what another device types to join
   voucher: { type: Schema.Types.ObjectId, ref: 'Voucher' },
-  status: { type: String, enum: ['pending', 'active', 'failed', 'expired', 'disconnected'], default: 'pending' },
+  status: { type: String, enum: ['pending', 'active', 'failed', 'expired', 'disconnected', 'replaced'], default: 'pending' },
   startedAt: Date,
   expiresAt: Date,
-}, opts));
+}, opts), { isp: 1, createdAt: -1 }, { status: 1, expiresAt: 1 }, { router: 1, mac: 1 }));
 
 // A home customer on a fixed wire, signing in with PPPoE
 const Client = model('Client', new Schema({
@@ -105,14 +123,45 @@ const Command = model('Command', new Schema({
   session: { type: Schema.Types.ObjectId, ref: 'Session', index: true },
   client: { type: Schema.Types.ObjectId, ref: 'Client', index: true },
   username: String, // for removing a deleted PPPoE login
-  type: { type: String, enum: ['connect', 'disconnect', 'apply', 'ppp', 'ppp-remove'], required: true },
+  type: { type: String, enum: ['connect', 'disconnect', 'apply', 'ppp', 'ppp-remove', 'sharing', 'tunnel'], required: true },
   sentAt: Date,
 }, opts));
+
+// NUTTERX's own price list for ISPs
+const Plan = model('Plan', new Schema({
+  name: { type: String, required: true, trim: true },
+  description: { type: String, default: '' },
+  currency: { type: String, default: 'KES' },
+  monthlyFee: { type: Number, default: 0 },
+  hotspotPercent: { type: Number, default: 0 },
+  pppoeFee: { type: Number, default: 0 }, // per active PPPoE client per month
+  isDefault: { type: Boolean, default: false },
+}, opts));
+
+const Payment = model('Payment', new Schema({
+  isp: ref('Isp'),
+  amount: { type: Number, required: true },
+  note: { type: String, default: '' },
+}, opts));
+
+// Data and time used, one row per user, router, package and day
+const Usage = model('Usage', indexed(new Schema({
+  isp: ref('Isp'),
+  router: ref('Router'),
+  kind: { type: String, enum: ['hotspot', 'pppoe'] },
+  username: String,
+  label: String,
+  packageName: String,
+  day: String,
+  down: { type: Number, default: 0 },
+  up: { type: Number, default: 0 },
+  seconds: { type: Number, default: 0 },
+}, opts), { isp: 1, day: 1 }, { router: 1, username: 1, day: 1 }));
 
 const Log = model('Log', new Schema({
   isp: { type: Schema.Types.ObjectId, ref: 'Isp', index: true },
   actor: String,
   action: String,
-}, opts));
+}, opts).index({ isp: 1, createdAt: -1 }));
 
-module.exports = { Isp, Package, Voucher, Router, Session, Client, Command, Log };
+module.exports = { Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage };

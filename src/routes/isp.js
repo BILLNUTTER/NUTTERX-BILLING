@@ -2,11 +2,15 @@
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { Isp, Package, Voucher, Router, Session, Client, Command, Log } = require('../models');
+const { Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage } = require('../models');
 const { sign, requireRole, loginLimit } = require('../auth');
 const { disconnect, syncClient, sweep, isOnline, OPEN } = require('../sessions');
-const { installCommand, PORT_NAME } = require('../mikrotik');
-const { readPackage, log, voucherCode, weekChart, addPeriod } = require('../lib');
+const { installCommand, winboxAddress, PORT_NAME } = require('../mikrotik');
+const { hub } = require('../config');
+const usage = require('../usage');
+const { statement } = require('../billing');
+const { readPackage, log, voucherCode, weekChart, addPeriod, clientIds, onePerClient } = require('../lib');
+const { THEMES } = require('../../public/js/themes');
 
 router.post('/login', loginLimit, async (req, res) => {
   const isp = await Isp.findOne({ username: String(req.body.username || '').toLowerCase() });
@@ -30,7 +34,8 @@ const mine = (req, extra = {}) => ({ isp: req.isp._id, ...extra });
 const routerView = (r) => ({
   id: r.id, name: r.name, lastSeen: r.lastSeen, online: isOnline(r),
   configStatus: r.configStatus, configuredAt: r.configuredAt, ports: r.ports,
-  interfaces: r.interfaces, info: r.info, pppOnline: r.pppOnline,
+  interfaces: r.interfaces, info: r.info, pppOnline: r.pppOnline, lanIps: r.lanIps, allowSharing: r.allowSharing !== false,
+  remote: { available: hub.enabled, on: !!r.remote, ready: !!(r.remote && r.wgKey), address: r.remote && hub.enabled ? winboxAddress(r) : null },
   command: installCommand(r), portalPath: `/portal.html?r=${r.portalKey}`,
 });
 const sessionList = async (filter, limit = 200) => {
@@ -51,16 +56,16 @@ router.get('/overview', async (req, res) => {
   const [routers, packages, active, total, vouchers, chart, recent, devices] = await Promise.all([
     Router.find(mine(req)), Package.countDocuments(mine(req, { active: true })),
     Session.countDocuments(mine(req, { status: 'active' })), Session.countDocuments(mine(req, { status: { $ne: 'failed' } })),
-    Voucher.countDocuments(mine(req, { status: 'unused' })), weekChart(mine(req)), sessionList(mine(req), 6),
-    Session.find(mine(req)).select('mac').lean(),
+    Voucher.countDocuments(mine(req, { status: 'unused' })), weekChart(mine(req)), sessionList(mine(req), 100),
+    Session.find(mine(req)).select('mac ip router createdAt').sort('-createdAt').lean(),
   ]);
   const clients = await Client.countDocuments(mine(req));
   res.json({
     stats: {
       clients, routers: routers.length, online: routers.filter(isOnline).length, packages, active, total, vouchers,
-      customers: new Set(devices.map((d) => d.mac)).size,
+      customers: new Set(devices.map((d) => d.mac).map(clientIds(devices))).size,
     },
-    chart, recent,
+    chart, recent: onePerClient(recent).slice(0, 6),
   });
 });
 
@@ -124,7 +129,17 @@ router.delete('/vouchers/:id', async (req, res) => {
 });
 
 /* Routers */
-router.get('/routers', async (req, res) => res.json({ routers: (await Router.find(mine(req)).sort('-createdAt')).map(routerView) }));
+router.get('/routers', async (req, res) => {
+  await sweep();
+  const routers = await Router.find(mine(req)).sort('createdAt');
+  res.json({
+    routers: await Promise.all(routers.map(async (r) => ({
+      ...routerView(r),
+      users: await Session.countDocuments({ router: r._id, status: 'active' }),
+      clients: await Client.countDocuments({ router: r._id }),
+    }))),
+  });
+});
 
 router.post('/routers', async (req, res) => {
   const name = String(req.body.name || '').trim().slice(0, 40);
@@ -138,16 +153,6 @@ router.post('/routers', async (req, res) => {
   res.status(201).json({ id: created.id });
 });
 
-router.get('/routers/:id', async (req, res) => {
-  await sweep();
-  const found = await Router.findOne(mine(req, { _id: req.params.id }));
-  if (!found) return res.status(404).json({ error: 'Router not found' });
-  const [users, clients] = await Promise.all([
-    Session.countDocuments({ router: found._id, status: 'active' }), Client.countDocuments({ router: found._id }),
-  ]);
-  res.json({ router: routerView(found), users, clients });
-});
-
 // Save the ticked ports and send them to the router
 router.put('/routers/:id/ports', async (req, res) => {
   const found = await Router.findOne(mine(req, { _id: req.params.id }));
@@ -156,7 +161,8 @@ router.put('/routers/:id/ports', async (req, res) => {
   if (!usable.size) return res.status(409).json({ error: 'The router has not reported its ports yet' });
   const ports = (Array.isArray(req.body.ports) ? req.body.ports : [])
     .filter((p) => p && PORT_NAME.test(p.name) && usable.has(p.name) && (p.hotspot || p.pppoe))
-    .map((p) => ({ name: p.name, hotspot: !!p.hotspot, pppoe: !!p.pppoe }));
+    .map((p) => ({ name: p.name, hotspot: !!p.hotspot, pppoe: !!p.pppoe && found.interfaces.find((i) => i.name === p.name).type === 'ether' }))
+    .filter((p) => p.hotspot || p.pppoe); // PPPoE is for cable ports only
   found.ports = ports;
   found.configStatus = 'applying';
   await found.save();
@@ -164,6 +170,34 @@ router.put('/routers/:id/ports', async (req, res) => {
   await Command.create({ router: found._id, type: 'apply' });
   for (const c of await Client.find({ router: found._id })) await syncClient(c);
   log(req.isp._id, req.actor, `Set ports on ${found.name}: ${ports.map((p) => p.name).join(', ') || 'none'}`);
+  res.json({ ok: true });
+});
+
+router.put('/routers/:id/sharing', async (req, res) => {
+  const found = await Router.findOne(mine(req, { _id: req.params.id }));
+  if (!found) return res.status(404).json({ error: 'Router not found' });
+  found.allowSharing = !!req.body.allow;
+  await found.save();
+  await Command.deleteMany({ router: found._id, type: 'sharing' });
+  await Command.create({ router: found._id, type: 'sharing' });
+  log(req.isp._id, req.actor, `${found.allowSharing ? 'Allowed' : 'Blocked'} hotspot sharing on ${found.name}`);
+  res.json({ ok: true });
+});
+
+router.post('/routers/:id/remote', async (req, res) => {
+  const found = await Router.findOne(mine(req, { _id: req.params.id }));
+  if (!found) return res.status(404).json({ error: 'Router not found' });
+  if (!hub.enabled) return res.status(409).json({ error: 'Remote access is not set up on this system yet. Ask NUTTERX.' });
+  if (!String(found.info?.version || '').startsWith('7')) return res.status(409).json({ error: 'Remote Winbox needs RouterOS 7. Upgrade the router first.' });
+  if (found.tunnelIndex === undefined || found.tunnelIndex === null) {
+    const used = await Router.find({ tunnelIndex: { $ne: null } }).select('tunnelIndex').lean();
+    found.tunnelIndex = used.reduce((max, r) => Math.max(max, (r.tunnelIndex ?? -1) + 1), 0);
+  }
+  found.remote = true;
+  await found.save();
+  await Command.deleteMany({ router: found._id, type: 'tunnel' });
+  await Command.create({ router: found._id, type: 'tunnel' });
+  log(req.isp._id, req.actor, `Enabled remote Winbox on ${found.name}`);
   res.json({ ok: true });
 });
 
@@ -175,6 +209,7 @@ router.delete('/routers/:id', async (req, res) => {
   if (!found) return res.status(404).json({ error: 'Router not found' });
   await Command.deleteMany({ router: found._id });
   await Session.deleteMany({ router: found._id });
+  await Usage.deleteMany({ router: found._id });
   log(req.isp._id, req.actor, `Deleted router ${found.name}`);
   res.json({ ok: true });
 });
@@ -283,9 +318,10 @@ router.delete('/clients/:id', async (req, res) => {
 });
 
 /* Users and customers */
+// One row per client: its current or newest connection
 router.get('/sessions', async (req, res) => {
   await sweep();
-  res.json({ sessions: await sessionList(mine(req)) });
+  res.json({ sessions: onePerClient(await sessionList(mine(req), 1000)) });
 });
 
 router.post('/sessions/:id/disconnect', async (req, res) => {
@@ -298,28 +334,118 @@ router.post('/sessions/:id/disconnect', async (req, res) => {
 
 router.get('/customers', async (req, res) => {
   const sessions = await Session.find(mine(req, { status: { $ne: 'failed' } })).sort('-createdAt').lean();
+  const id = clientIds(sessions);
   const map = new Map();
   for (const s of sessions) { // newest first
-    const c = map.get(s.mac) || { mac: s.mac, visits: 0, lastSeen: s.createdAt, lastPackage: s.packageName, online: false };
+    const c = map.get(id(s.mac)) || { mac: s.mac, ip: s.ip, macs: new Set(), visits: 0, lastSeen: s.createdAt, lastPackage: s.packageName, online: false };
+    c.macs.add(s.mac);
     c.visits += 1;
     c.firstSeen = s.createdAt;
     c.online = c.online || s.status === 'active';
-    map.set(s.mac, c);
+    map.set(id(s.mac), c);
   }
-  for (const mac of req.isp.blockedMacs) if (!map.has(mac)) map.set(mac, { mac, visits: 0 });
-  res.json({ customers: [...map.values()].map((c) => ({ ...c, blocked: req.isp.blockedMacs.includes(c.mac) })) });
+  const known = new Set(sessions.map((s) => s.mac));
+  for (const mac of req.isp.blockedMacs) if (!known.has(mac)) map.set(mac, { mac, macs: new Set([mac]), visits: 0 });
+  res.json({ customers: [...map.values()].map((c) => ({ ...c, macs: [...c.macs], blocked: [...c.macs].some((m) => req.isp.blockedMacs.includes(m)) })) });
 });
 
+// mac may be a comma separated list: every address one client has used
 router.post('/customers/block', async (req, res) => {
-  const mac = String(req.body.mac || '').toUpperCase();
-  if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) return res.status(400).json({ error: 'Enter a MAC address like AA:BB:CC:11:22:33' });
+  const macs = String(req.body.mac || '').toUpperCase().split(',').map((m) => m.trim());
+  if (macs.length > 20 || !macs.every((m) => /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(m))) {
+    return res.status(400).json({ error: 'Enter a MAC address like AA:BB:CC:11:22:33' });
+  }
   const block = req.body.block !== false;
-  req.isp.blockedMacs = block ? [...new Set([...req.isp.blockedMacs, mac])] : req.isp.blockedMacs.filter((m) => m !== mac);
+  req.isp.blockedMacs = block ? [...new Set([...req.isp.blockedMacs, ...macs])] : req.isp.blockedMacs.filter((m) => !macs.includes(m));
   await req.isp.save();
-  if (block) for (const s of await Session.find(mine(req, { mac, status: { $in: OPEN } }))) await disconnect(s);
-  log(req.isp._id, req.actor, `${block ? 'Blocked' : 'Unblocked'} device ${mac}`);
+  if (block) for (const s of await Session.find(mine(req, { mac: { $in: macs }, status: { $in: OPEN } }))) await disconnect(s);
+  log(req.isp._id, req.actor, `${block ? 'Blocked' : 'Unblocked'} device ${macs.join(', ')}`);
   res.json({ ok: true });
 });
+
+/* One user's profile with a live usage graph. kind = hotspot (a session) or pppoe (a client) */
+router.get('/profile-of/:kind/:id', async (req, res) => {
+  await sweep();
+  const hotspot = req.params.kind === 'hotspot';
+  let item = await (hotspot ? Session : Client).findOne(mine(req, { _id: req.params.id }));
+  if (!item) return res.status(404).json({ error: 'User not found' });
+  // always show the device's newest connection
+  if (hotspot) item = (await Session.find(mine(req, { mac: item.mac })).sort('-createdAt').limit(1))[0];
+  const nas = await Router.findOne(mine(req, { _id: item.router }));
+  if (nas) usage.watch(nas._id);
+  // every address this client has used
+  let macs = [];
+  if (hotspot) {
+    const all = await Session.find(mine(req)).sort('-createdAt').select('mac ip router createdAt').lean();
+    const id = clientIds(all);
+    macs = [...new Set([item.mac, ...all.map((s) => s.mac).filter((m) => id(m) === id(item.mac))])];
+  }
+  const names = hotspot ? macs.map((m) => `nx-${m.replace(/:/g, '').toLowerCase()}`) : [item.username];
+  const [rows, history, pkg] = await Promise.all([
+    Usage.find(mine(req, { username: { $in: names } })).sort('-day').limit(200).lean(),
+    hotspot ? Session.find(mine(req, { mac: { $in: macs } })).sort('-createdAt').limit(30).select('-password').lean() : [],
+    Package.findById(item.package),
+  ]);
+  const sum = (key) => rows.reduce((n, r) => n + r[key], 0);
+  res.json({
+    user: {
+      title: hotspot ? item.mac : item.name, kind: req.params.kind, id: item.id,
+      packageName: hotspot ? item.packageName : pkg?.name, router: nas?.name || '-', ip: item.ip, username: item.username,
+      status: hotspot ? item.status : item.suspended ? 'suspended' : item.expiresAt > new Date() ? 'active' : 'expired',
+      online: hotspot ? item.status === 'active' : !!nas && isOnline(nas) && nas.pppOnline.includes(item.username),
+      startedAt: item.startedAt || item.createdAt, expiresAt: item.expiresAt,
+    },
+    live: nas ? usage.live(nas.id, item.username) : [],
+    totals: { down: sum('down'), up: sum('up'), seconds: sum('seconds') },
+    days: rows, history,
+  });
+});
+
+/* Analytics: who used which package, where, for how long */
+router.get('/analytics', async (req, res) => {
+  const days = [1, 7, 30, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - (days - 1));
+  const day = usage.localDay(Date.now() - (days - 1) * 86400000);
+  const routers = await Router.find(mine(req));
+  const only = routers.find((r) => r.id === req.query.router);
+  const where = only ? { router: only._id } : {};
+  const [rows, sessions] = await Promise.all([
+    Usage.find(mine(req, { ...where, day: { $gte: day } })).lean(),
+    Session.find(mine(req, { ...where, createdAt: { $gte: start }, status: { $ne: 'failed' } })).lean(),
+  ]);
+  const names = new Map(routers.map((r) => [String(r._id), r.name]));
+  const id = clientIds(await Session.find(mine(req)).sort('-createdAt').select('mac ip router createdAt').lean());
+  const macs = new Map(sessions.map((s) => [s.username, s.mac]));
+  // hotspot users are counted per client, PPPoE users per login
+  const who = (x) => {
+    const mac = x.mac || (x.kind === 'hotspot' ? x.label : macs.get(x.username));
+    return mac ? id(mac) : x.username;
+  };
+  const group = (keyOf, base) => {
+    const map = new Map();
+    const get = (x) => {
+      const key = keyOf(x);
+      if (!map.has(key)) map.set(key, { ...base(x), connections: 0, sales: 0, down: 0, up: 0, seconds: 0, users: new Set() });
+      return map.get(key);
+    };
+    for (const s of sessions) { const g = get(s); g.connections += 1; g.sales += s.source === 'voucher' ? s.price || 0 : 0; g.users.add(who(s)); }
+    for (const r of rows) { const g = get(r); g.down += r.down; g.up += r.up; g.seconds += r.seconds; g.users.add(who(r)); }
+    return [...map.values()].map((g) => ({ ...g, users: g.users.size })).sort((a, b) => b.down - a.down || b.connections - a.connections);
+  };
+  const router$ = (x) => names.get(String(x.router)) || '-';
+  const all = group(() => 'all', () => ({}))[0] || { connections: 0, sales: 0, down: 0, up: 0, seconds: 0, users: 0 };
+  res.json({
+    days, router: only?.id || '', routers: routers.map((r) => ({ id: r.id, name: r.name })), totals: all,
+    packages: group((x) => x.packageName || '-', (x) => ({ name: x.packageName || '-' })),
+    byRouter: group(router$, (x) => ({ name: router$(x) })),
+    byUser: group((x) => `${who(x)}|${router$(x)}|${x.packageName}`, (x) => ({ name: x.mac || x.label, router: router$(x), packageName: x.packageName || '-' })).slice(0, 300),
+  });
+});
+
+/* What this ISP pays NUTTERX */
+router.get('/subscription', async (req, res) => res.json(await statement(req.isp)));
 
 /* Settings */
 router.put('/profile', async (req, res) => {
@@ -335,7 +461,12 @@ router.put('/profile', async (req, res) => {
 router.put('/portal', async (req, res) => {
   const color = String(req.body.color || '');
   if (!/^#[0-9a-f]{6}$/i.test(color)) return res.status(400).json({ error: 'Choose a colour' });
-  req.isp.portal = { color, welcome: String(req.body.welcome || '').slice(0, 160), showVoucher: !!req.body.showVoucher };
+  if (!THEMES.some((t) => t.id === req.body.theme)) return res.status(400).json({ error: 'Choose a design' });
+  const steps = String(req.body.steps || '').split('\n').map((l) => l.trim().slice(0, 120)).filter(Boolean).slice(0, 6).join('\n');
+  req.isp.portal = {
+    color, theme: req.body.theme, steps, showSteps: !!req.body.showSteps, showVoucher: !!req.body.showVoucher,
+    title: String(req.body.title || '').trim().slice(0, 40), welcome: String(req.body.welcome || '').slice(0, 160),
+  };
   await req.isp.save();
   log(req.isp._id, req.actor, 'Updated captive portal design');
   res.json({ ok: true });
@@ -352,6 +483,6 @@ router.put('/password', async (req, res) => {
   res.json({ ok: true });
 });
 
-router.get('/logs', async (req, res) => res.json({ logs: await Log.find(mine(req)).sort('-createdAt').limit(100).lean() }));
+router.get('/logs', async (req, res) => res.json({ logs: await Log.find(mine(req, { actor: { $ne: 'admin' } })).sort('-createdAt').limit(100).lean() }));
 
 module.exports = router;

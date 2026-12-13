@@ -23,5 +23,14 @@ module.exports = {
   staffPass: process.env.STAFF_PASSWORD,
   jwtSecret: process.env.JWT_SECRET,
   contact: { phone: process.env.CONTACT_PHONE || '', email: process.env.CONTACT_EMAIL || '' },
+  // Optional server with a public IP that gives remote Winbox access (see docs/REMOTE-WINBOX.md)
+  hub: {
+    enabled: /^[A-Za-z0-9.-]+$/.test(process.env.HUB_HOST || '') && /^[A-Za-z0-9+/]{43}=$/.test(process.env.HUB_PUBLIC_KEY || '') && (process.env.HUB_TOKEN || '').length >= 16,
+    host: process.env.HUB_HOST,
+    publicKey: process.env.HUB_PUBLIC_KEY,
+    token: process.env.HUB_TOKEN,
+    port: Number(process.env.HUB_WG_PORT) || 51820,
+    portBase: Number(process.env.HUB_PORT_BASE) || 20000,
+  },
   testMinutes: Number(process.env.DEFAULT_TEST_MINUTES) || 5,
 };
