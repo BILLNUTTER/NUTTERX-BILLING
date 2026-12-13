@@ -1,6 +1,6 @@
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const when = (d) => (d ? new Date(d).toLocaleString() : '-');
+const when = (d) => (d ? new Date(d).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-');
 
 async function api(path, { method = 'GET', body, token } = {}) {
   const res = await fetch(`/api${path}`, {
@@ -15,3 +15,7 @@ async function api(path, { method = 'GET', body, token } = {}) {
   if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
   return data;
 }
+
+const money = (amount, currency = 'KES') => `${currency} ${Number(amount || 0).toLocaleString()}`;
+const duration = (value, unit) => `${value} ${value === 1 ? unit.replace(/s$/, '') : unit}`;
+const speed = (down, up) => (down || up ? `${down || '∞'} down / ${up || '∞'} up Mbps` : 'Full speed');

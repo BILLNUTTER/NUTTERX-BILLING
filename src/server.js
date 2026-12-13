@@ -3,6 +3,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const config = require('./config');
 const { sweep } = require('./sessions');
+const { seedAll } = require('./lib');
 
 const app = express();
 app.disable('x-powered-by');
@@ -17,7 +18,12 @@ app.use('/api/staff', require('./routes/staff'));
 app.use('/api/isp', require('./routes/isp'));
 app.use('/api/portal', require('./routes/portal'));
 app.use('/api/router', require('./routes/router'));
-app.use(express.static(path.join(__dirname, '..', 'public')));
+const pub = path.join(__dirname, '..', 'public');
+app.get('/api/public', (req, res) => res.json(config.contact));
+// "/" is the landing page; "/?billing=..." is the admin portal and "/isp" the ISP portal
+app.get('/', (req, res) => res.sendFile(path.join(pub, req.query.billing === undefined ? 'index.html' : 'app.html')));
+app.get('/isp', (req, res) => res.sendFile(path.join(pub, 'app.html')));
+app.use(express.static(pub));
 
 app.use((err, req, res, next) => {
   if (err.name === 'CastError') return res.status(404).json({ error: 'Not found' });
@@ -26,11 +32,13 @@ app.use((err, req, res, next) => {
 });
 
 mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 8000 })
-  .then(() => {
+  .then(async () => {
+    await seedAll(config.testMinutes);
     app.listen(config.port, '0.0.0.0', () => {
       console.log(`NUTTERX BILLING SYSTEM running on port ${config.port}`);
-      console.log(`ISP portal:   ${config.publicUrl}/`);
-      console.log(`Staff portal: ${config.publicUrl}/?billing=${config.staffKey}`);
+      console.log(`Website:      ${config.publicUrl}/`);
+      console.log(`ISP portal:   ${config.publicUrl}/isp`);
+      console.log(`Admin portal: ${config.publicUrl}/?billing=${config.staffKey}`);
       setInterval(() => sweep().catch((e) => console.error(e.message)), 10000);
     });
   })

@@ -22,5 +22,6 @@ module.exports = {
   staffUser: process.env.STAFF_USERNAME,
   staffPass: process.env.STAFF_PASSWORD,
   jwtSecret: process.env.JWT_SECRET,
+  contact: { phone: process.env.CONTACT_PHONE || '', email: process.env.CONTACT_EMAIL || '' },
   testMinutes: Number(process.env.DEFAULT_TEST_MINUTES) || 5,
 };

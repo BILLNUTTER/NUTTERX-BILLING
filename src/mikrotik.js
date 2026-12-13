@@ -37,6 +37,9 @@ function setupScript(router) {
 ${newHotspot}
 :if ([:len [/ip hotspot find]] = 0) do={ :error "NUTTERX: no hotspot on this router. Choose a hotspot port in the billing system." }
 
+# --- Speed limits need FastTrack off ---
+/ip firewall filter disable [find action=fasttrack-connection dynamic=no]
+
 # --- Allow the billing server before login ---
 /ip hotspot walled-garden remove [find comment="nutterx"]
 /ip hotspot walled-garden ip remove [find comment="nutterx"]
@@ -88,11 +91,22 @@ function commandScript(router, command, session) {
   let body = remove(u);
 
   if (command.type === 'connect') {
-    const secs = session.minutes * 60;
+    // time left, so that reconnecting does not add free time
+    const secs = session.expiresAt
+      ? Math.max(1, Math.round((session.expiresAt - Date.now()) / 1000))
+      : session.minutes * 60;
+    const limited = session.downMbps > 0 || session.upMbps > 0;
+    // MikroTik writes limits as upload/download; 0 means no limit
+    const kbps = (v) => (v ? `${Math.round(v * 1000)}k` : '0'); // whole numbers only for RouterOS
+    const rate = limited ? `${kbps(session.upMbps)}/${kbps(session.downMbps)}` : '';
+    const profile = `nx-${session.upMbps || 0}-${session.downMbps || 0}`.replace(/\./g, '_');
     // the router removes the user itself when time is up, even if the server is unreachable
     const onExpire = remove(u).split('\n').map((l) => l.trim().replace(/"/g, '\\"')).join('; ');
     body += `
-  /ip hotspot user add name="${u}" password="${session.password}" limit-uptime=${secs}s comment=nutterx
+  ${limited ? '/ip firewall filter disable [find action=fasttrack-connection dynamic=no]' : ''}
+  :if ([:len [/ip hotspot user profile find name="${profile}"]] = 0) do={ /ip hotspot user profile add name="${profile}" }
+  /ip hotspot user profile set [find name="${profile}"] rate-limit="${rate}"
+  /ip hotspot user add name="${u}" password="${session.password}" profile="${profile}" limit-uptime=${secs}s comment=nutterx
   /ip hotspot active login user="${u}" password="${session.password}" mac-address=${session.mac} ip=${session.ip}
   /system scheduler add name="${u}" interval=${secs}s on-event="${onExpire}"`;
   }

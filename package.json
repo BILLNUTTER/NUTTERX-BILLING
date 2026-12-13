@@ -1,6 +1,6 @@
 {
   "name": "nutterx-billing",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "NUTTERX BILLING SYSTEM - hotspot billing for MikroTik",
   "main": "src/server.js",
   "scripts": {

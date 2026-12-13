@@ -3,11 +3,72 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>NUTTERX BILLING SYSTEM</title>
+  <meta name="description" content="Hotspot billing for internet providers using MikroTik routers: packages, speed limits, vouchers and a branded captive portal.">
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
-  <div id="app"></div>
-  <script src="/js/common.js"></script>
-  <script src="/js/app.js"></script>
+<header class="hero">
+  <div class="wrap nav-top">
+    <a class="logo" href="/"><i>N</i>NUTTERX BILLING SYSTEM</a>
+    <nav><a href="#features">Features</a><a href="#how">How it works</a><a href="#faq">FAQ</a><a class="btn" href="/isp">ISP sign in</a></nav>
+  </div>
+  <div class="wrap hero-grid">
+    <div>
+      <h1>Run your WiFi business from one dashboard</h1>
+      <p>NUTTERX connects your MikroTik routers to a branded captive portal. Create packages, set speed limits, sell vouchers and see who is online.</p>
+      <p><a class="btn" href="/isp">Open ISP portal</a> <a class="btn ghost" href="#how">See how it works</a></p>
+    </div>
+    <div class="phone" aria-label="Example captive portal">
+      <h3>Your WiFi Name</h3><div class="muted">Example of what your customers see</div>
+      <div class="row"><span><b>Free Test</b><br><span class="muted">5 minutes</span></span><span class="badge on">Free</span></div>
+      <div class="row"><span><b>1 Hour</b><br><span class="muted">up to 5 Mbps</span></span><b>KES 20</b></div>
+      <div class="row"><span><b>24 Hours</b><br><span class="muted">up to 8 Mbps</span></span><b>KES 80</b></div>
+      <div class="row"><span class="muted">Have a voucher code?</span></div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="wrap section" id="features">
+    <h2>What you get</h2><p>The tools for selling hotspot internet, without typing commands into your router every day.</p>
+    <div class="cards">
+      <div class="card"><h3>Packages your way</h3><p class="muted">Sell by minutes, hours, days, weeks or months, at your own price.</p></div>
+      <div class="card"><h3>Speed limits</h3><p class="muted">Set download and upload speed for each package. The router enforces them.</p></div>
+      <div class="card"><h3>Voucher codes</h3><p class="muted">Generate and print codes, take cash, and let customers redeem them on the portal.</p></div>
+      <div class="card"><h3>Branded captive portal</h3><p class="muted">Your business name, colour, welcome message and support number.</p></div>
+      <div class="card"><h3>Live users</h3><p class="muted">See connected devices, disconnect them, or block one for good.</p></div>
+      <div class="card"><h3>Automatic expiry</h3><p class="muted">The router removes a user when their time ends, even if the server is unreachable.</p></div>
+      <div class="card"><h3>One-command router setup</h3><p class="muted">Paste a single line into the MikroTik terminal to link it.</p></div>
+      <div class="card"><h3>Customers and activity</h3><p class="muted">Track returning devices and keep a log of changes on your account.</p></div>
+      <div class="card"><h3>Online payments</h3><p class="muted">Mobile money is planned. Until then, paid packages are sold with vouchers.</p><span class="badge warn">Coming soon</span></div>
+    </div>
+  </section>
+
+  <section class="wrap section" id="how">
+    <h2>How it works</h2><p>From a new account to your first connected customer.</p>
+    <div class="cards">
+      <div class="card"><div class="num">1</div><h3>Get your ISP account</h3><p class="muted">NUTTERX creates your account and gives you a username and password.</p></div>
+      <div class="card"><div class="num">2</div><h3>Link your router</h3><p class="muted">Add the router in your dashboard and paste the command into MikroTik.</p></div>
+      <div class="card"><div class="num">3</div><h3>Create packages</h3><p class="muted">Set time, price and speed. Keep a free test package if you like.</p></div>
+      <div class="card"><div class="num">4</div><h3>Customers connect</h3><p class="muted">They join your WiFi, choose a package or enter a voucher, and browse.</p></div>
+    </div>
+  </section>
+
+  <section class="wrap section" id="faq">
+    <h2>Questions</h2><p></p>
+    <details><summary>Which routers work?</summary><p class="muted">MikroTik routers running RouterOS with the hotspot package.</p></details>
+    <details><summary>Can I take M-Pesa payments now?</summary><p class="muted">Not yet. Sell paid packages with voucher codes for the time being.</p></details>
+    <details><summary>Does my router need a public IP address?</summary><p class="muted">No. The router asks the billing server for work, so it only needs to be able to reach the server.</p></details>
+    <details><summary>How do I get an account?</summary><p class="muted">Accounts are created by the NUTTERX administrator.</p></details>
+    <p id="contact" class="muted"></p>
+  </section>
+</main>
+<footer><div class="wrap"><span class="logo"><i>N</i>NUTTERX BILLING SYSTEM</span><p>Hotspot billing for internet providers. <a style="color:#fff" href="/isp">ISP sign in</a></p></div></footer>
+<script>
+  fetch('/api/public').then((r) => r.json()).then(({ phone, email }) => {
+    const parts = [phone && `Phone: ${phone}`, email && `Email: ${email}`].filter(Boolean);
+    if (parts.length) document.getElementById('contact').textContent = `Contact us. ${parts.join(' · ')}`;
+  }).catch(() => {});
+</script>
 </body>
 </html>
