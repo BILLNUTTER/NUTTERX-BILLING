@@ -30,19 +30,21 @@ body.pt{min-height:100vh;min-height:100dvh;margin:0;display:flex;flex-direction:
 .pbox input{color:#0f1f1b}.pbox h2{margin:0 0 8px}
 .steps h2{text-align:center}.steps ol{margin:0;padding-left:22px}.steps li{margin:4px 0}
 .steps .care{text-align:center;margin:10px 0 0;font-weight:700}
-/* Packages take the space left on the screen. Equal row heights, every row full width. */
-.packs{flex:1 0 auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-auto-rows:1fr;gap:10px;margin:auto 0;padding-bottom:12px;
-  min-height:calc(var(--rows) * 86px);max-height:calc(var(--rows) * 190px)}
-.packs.circles{max-height:calc(var(--rows) * 160px);max-height:calc(var(--rows) * min(190px, (min(100vw, 440px) - 48px) / var(--cols) * 1.4))}
-.packs.list{min-height:calc(var(--rows) * 62px);max-height:calc(var(--rows) * 110px)}
-.packs .pkg{min-width:0;overflow:hidden;overflow-wrap:anywhere}
+/* Packages keep their own shape, close to the boxes around them. The group sits in the middle of the screen. */
+#box{justify-content:center}
+.packs{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-bottom:14px}
+.pkg{min-width:0;overflow-wrap:anywhere}
+.packs.circles .pkg{width:calc((100% - 24px)/3);aspect-ratio:1;overflow:hidden}
+.packs.tiles .pkg{width:calc((100% - 12px)/2);min-height:110px}
+.packs.list .pkg{width:100%}
 .many .p-head{padding:14px 16px 8px}.many .p-head h1{font-size:21px;padding:7px 18px}.many .p-head p{margin-top:6px;font-size:13px}
 .many .steps{font-size:13px;padding:10px 14px}.many .steps h2{font-size:15px;margin-bottom:4px}.many .steps li{margin:1px 0}.many .steps .care{margin-top:5px}
-/* many packages: tighter boxes, so about ten still fit on one screen */
-.many .packs{gap:7px;min-height:calc(var(--rows) * 62px);padding-bottom:8px}
-.many .packs.list{min-height:calc(var(--rows) * 42px)}
+/* many packages: smaller on short screens, so about ten still fit on one */
+.many .packs{gap:8px;margin-bottom:8px}
+.many .packs.circles .pkg{width:clamp(84px,calc((100vh - 350px) / var(--rows) - 8px),calc((100% - 16px)/3));width:clamp(84px,calc((100dvh - 350px) / var(--rows) - 8px),calc((100% - 16px)/3))}
+.many .packs.tiles .pkg{width:calc((100% - 8px)/2);min-height:64px}
 .many .pkg{padding:3px 6px;gap:0;line-height:1.2}.many .pkg b{font-size:14px}.many .pkg .price{font-size:15px}.many .pkg small{font-size:10px}.many .pkg .get{font-size:11px}
-.many .list .pkg{padding:3px 12px}
+.many .list .pkg{padding:2px 12px}.many .packs.list{gap:5px}
 .many .pbox{margin-bottom:8px}.many .steps ol{line-height:1.35}.many #voucher{padding:8px 12px;font-size:13px}.many .code-row{margin-top:3px}.many .code-row input,.many .code-row button{padding-top:7px;padding-bottom:7px}
 .many .portal>.foot{font-size:11px;line-height:1.2}
 .code-row{display:flex;gap:8px;margin-top:6px}.code-row input{flex:1;min-width:0;margin:0}.pbox .code-row button{width:auto;margin:0}
@@ -57,10 +59,10 @@ body.pt{min-height:100vh;min-height:100dvh;margin:0;display:flex;flex-direction:
 .t-neon .pkg{box-shadow:0 0 14px var(--ring),inset 0 0 12px #0008}.t-carbon .pkg{--ring:#ffb400}
 .circles .pkg{border-radius:999px;border-width:3px}
 .tiles .pkg{border-radius:16px}
-.list .pkg{flex-direction:row;justify-content:space-between;text-align:left;border-radius:14px;padding:14px 16px;border-width:0 0 0 5px}
+.list .pkg{flex-direction:row;justify-content:space-between;text-align:left;border-radius:14px;padding:10px 16px;border-width:0 0 0 5px}
 .list .pkg>span:last-child{text-align:right}.list .pkg>span{display:flex;flex-direction:column}
 .circles .pkg>span,.tiles .pkg>span{display:flex;flex-direction:column;align-items:center}
-@media (max-width:340px){.packs{gap:7px}.pkg b{font-size:13px}.pkg .price{font-size:14px}.pkg small,.pkg .get{font-size:10px}}
+@media (max-width:340px){.packs.circles{gap:8px}.packs.circles .pkg{width:calc((100% - 16px)/3)}.pkg b{font-size:13px}.pkg .price{font-size:14px}.pkg small,.pkg .get{font-size:10px}}
 .sheet{position:fixed;inset:0;background:#000a;display:flex;align-items:flex-end;justify-content:center;z-index:9}
 .sheet>form,.sheet>div{width:100%;max-width:440px;background:#fff;color:#0f1f1b;border-radius:18px 18px 0 0;padding:20px;animation:up .18s ease-out}
 .sheet button{width:100%;margin-top:6px}.pt .sheet .muted{color:#607570}
