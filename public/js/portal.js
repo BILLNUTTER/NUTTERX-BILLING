@@ -51,35 +51,24 @@ function fit() {
   if (!packs) return;
   const count = packs.children.length;
   const layout = theme.layout;
-  const gap = layout === 'circles' ? 6 : count > 6 ? 7 : 10; // circles already have space between them
+  const gap = layout === 'list' && count <= 6 ? 10 : 6;
   const outer = (el) => el.offsetHeight + parseFloat(getComputedStyle(el).marginTop) + parseFloat(getComputedStyle(el).marginBottom);
   // height left after everything that is not a package
   const others = [...box.children].filter((el) => el.className !== 'middle').concat([...$('.middle').children].filter((el) => el !== packs));
   const free = innerHeight - $('.p-head').offsetHeight - others.reduce((sum, el) => sum + outer(el), 0)
     - parseFloat(getComputedStyle(packs).marginBottom) - ($('.portal>.foot').offsetHeight + 6) - 22;
-  const size = (cols) => {
-    const rows = Math.ceil(count / cols);
-    const width = Math.floor((packs.clientWidth - gap * (cols - 1)) / cols);
-    const tall = Math.floor((free - gap * (rows - 1)) / rows);
-    const between = (low, high) => Math.max(low, Math.min(high, tall));
-    if (layout === 'list') return { w: packs.clientWidth, h: between(42, 92), score: 0 };
-    if (layout === 'circles') {
-      const d = between(Math.min(width, 96), Math.min(width, 175)); // never too small to read
-      return { w: d, h: d, score: d };
-    }
-    const w = Math.min(width, 190);
-    const h = between(Math.min(w, 76), w);
-    return { w, h, score: Math.sqrt(w * h) };
-  };
-  // the usual number of columns, unless another gives clearly bigger packages
-  const usual = { circles: 3, tiles: 2, list: 1 }[layout];
-  let cols = Math.min(usual, count);
-  let best = size(cols);
-  for (const n of { circles: [2], tiles: [3], list: [] }[layout]) {
-    if (n > count) continue;
-    const other = size(n);
-    if (other.score > best.score * 1.15) { best = other; cols = n; }
-  }
+  // circles and squares are always three to a row, sized to the screen and the number of rows
+  const cols = layout === 'list' ? 1 : 3;
+  const rows = Math.ceil(count / cols);
+  const width = Math.floor((packs.clientWidth - gap * (cols - 1)) / cols);
+  const tall = Math.floor((free - gap * (rows - 1)) / rows);
+  const between = (low, high) => Math.max(low, Math.min(high, tall));
+  let best;
+  if (layout === 'list') best = { w: packs.clientWidth, h: between(42, 92) };
+  else if (layout === 'circles') {
+    const d = between(Math.min(width, 96), width); // never too small to read
+    best = { w: d, h: d };
+  } else best = { w: width, h: between(Math.min(width, 76), width) };
   const font = layout === 'list' ? Math.min(16, best.h * 0.3) : Math.min(19, Math.min(best.w, best.h * 1.2) * 0.116);
   // keep the chosen number per row, also when the packages are smaller than the page is wide
   packs.style.cssText = `--w:${best.w}px;--h:${best.h}px;--gap:${gap}px;--f:${Math.max(11, font).toFixed(1)}px`;
