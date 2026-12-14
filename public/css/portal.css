@@ -17,52 +17,50 @@ body.pt{min-height:100vh;min-height:100dvh;margin:0;display:flex;flex-direction:
   background:radial-gradient(circle at 12% 12%,#c9b4ff 0 70px,transparent 71px),radial-gradient(circle at 92% 28%,#ffc4de 0 95px,transparent 96px),radial-gradient(circle at 8% 70%,#b9ecff 0 110px,transparent 111px),radial-gradient(circle at 85% 90%,#ffe2a8 0 80px,transparent 81px),#f7f3ff}
 .t-classic .p-head{background:linear-gradient(140deg,var(--accent),#0b1f1a);--title:#fff;--text:#fff}
 
-.p-head{text-align:center;padding:26px 16px 14px}
-.p-head h1{display:inline-block;margin:0;font-size:25px;color:var(--title);background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:10px 22px}
-.p-head p{margin:10px 0 0;color:var(--text);opacity:.92}
+.p-head{text-align:center;padding:22px 14px 8px}
+.p-head h1{display:inline-block;margin:0;font-size:31px;line-height:1.2;color:var(--title);background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:10px 24px}
+.p-head p{margin:10px 0 0;font-size:17px;color:var(--text);opacity:.95}
 .t-classic .p-head h1{background:none;border:0}
-.portal{flex:1;width:100%;max-width:440px;margin:0 auto;padding:6px 14px 10px;display:flex;flex-direction:column}
+.portal{flex:1;width:100%;max-width:440px;margin:0 auto;padding:4px 10px 8px;display:flex;flex-direction:column}
 #box{flex:1;display:flex;flex-direction:column}
 .pbox{background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:16px;margin-bottom:14px;color:var(--text)}
 .t-classic .pbox,.t-classic .portal>.foot{color:#0f1f1b}
 .pt .muted,.pbox .muted{color:var(--soft)}
 .t-classic .muted{color:#607570}
 .pbox input{color:#0f1f1b}.pbox h2{margin:0 0 8px}
-.steps h2{text-align:center}.steps ol{margin:0;padding-left:22px}.steps li{margin:4px 0}
-.steps .care{text-align:center;margin:10px 0 0;font-weight:700}
-/* Packages keep their own shape, close to the boxes around them. The group sits in the middle of the screen. */
-#box{justify-content:center}
-.packs{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-bottom:14px}
-.pkg{min-width:0;overflow-wrap:anywhere}
-.packs.circles .pkg{width:calc((100% - 24px)/3);aspect-ratio:1;overflow:hidden}
-.packs.tiles .pkg{width:calc((100% - 12px)/2);min-height:110px}
-.packs.list .pkg{width:100%}
-.many .p-head{padding:14px 16px 8px}.many .p-head h1{font-size:21px;padding:7px 18px}.many .p-head p{margin-top:6px;font-size:13px}
-.many .steps{font-size:13px;padding:10px 14px}.many .steps h2{font-size:15px;margin-bottom:4px}.many .steps li{margin:1px 0}.many .steps .care{margin-top:5px}
-/* many packages: smaller on short screens, so about ten still fit on one */
-.many .packs{gap:8px;margin-bottom:8px}
-.many .packs.circles .pkg{width:clamp(84px,calc((100vh - 350px) / var(--rows) - 8px),calc((100% - 16px)/3));width:clamp(84px,calc((100dvh - 350px) / var(--rows) - 8px),calc((100% - 16px)/3))}
-.many .packs.tiles .pkg{width:calc((100% - 8px)/2);min-height:64px}
-.many .pkg{padding:3px 6px;gap:0;line-height:1.2}.many .pkg b{font-size:14px}.many .pkg .price{font-size:15px}.many .pkg small{font-size:10px}.many .pkg .get{font-size:11px}
-.many .list .pkg{padding:2px 12px}.many .packs.list{gap:5px}
-.many .pbox{margin-bottom:8px}.many .steps ol{line-height:1.35}.many #voucher{padding:8px 12px;font-size:13px}.many .code-row{margin-top:3px}.many .code-row input,.many .code-row button{padding-top:7px;padding-bottom:7px}
+.steps{padding:14px 16px;font-size:16.5px;line-height:1.45;margin-bottom:8px}
+.steps h2{text-align:center;font-size:20px;margin-bottom:6px}.steps ol{margin:0;padding-left:24px}.steps li{margin:3px 0}
+.steps .care{text-align:center;margin:8px 0 0;font-weight:700}
+/* "How to connect" stays right under the welcome message. Packages and the voucher box share the middle of
+   what is left. portal.js sizes the packages (--w, --h) from the screen and how many there are. */
+.middle{margin:auto 0;padding:4px 0}
+#box>.pbox:only-child{margin:auto 0}
+.packs{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--gap,8px);margin-bottom:12px}
+.packs.circles{margin-left:-4px;margin-right:-4px}
+.pkg{min-width:0;width:var(--w);height:var(--h);font-size:var(--f,14px);overflow:hidden;overflow-wrap:anywhere}
+/* crowded pages and short screens: a little smaller, so more fits */
+.many .p-head{padding:12px 14px 4px}.many .p-head h1{font-size:26px;padding:6px 20px}.many .p-head p{margin-top:5px;font-size:15px}
+.many .steps{font-size:14.5px;line-height:1.35;padding:9px 14px}.many .steps h2{font-size:17px;margin-bottom:3px}.many .steps li{margin:0}.many .steps .care{margin-top:4px}
+.many .pbox{margin-bottom:6px}.many .packs{margin-bottom:8px}.many #voucher{padding:8px 12px;font-size:13px}.many .code-row{margin-top:3px}.many .code-row input,.many .code-row button{padding-top:7px;padding-bottom:7px}
 .many .portal>.foot{font-size:11px;line-height:1.2}
+@media (max-height:700px){.p-head,.many .p-head{padding:10px 12px 2px}.p-head h1,.many .p-head h1{font-size:23px;padding:5px 16px}.p-head p,.many .p-head p{margin-top:4px;font-size:14px}
+  .steps,.many .steps{font-size:13.5px;line-height:1.3;padding:8px 12px}.steps h2,.many .steps h2{font-size:15px;margin-bottom:2px}.steps li{margin:0}.steps .care{margin-top:3px}
+  #voucher{padding:8px 12px;font-size:13px}}
 .code-row{display:flex;gap:8px;margin-top:6px}.code-row input{flex:1;min-width:0;margin:0}.pbox .code-row button{width:auto;margin:0}
 #voucher{padding:12px 14px}#voucher label{margin:0}
 .portal>.foot{margin:6px 0 0;font-size:12px}
 .pkg{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:var(--tile);color:var(--tile-text);border:2px solid var(--ring,var(--accent));padding:8px;text-align:center;line-height:1.3;transition:transform .08s}
 .pkg:active{transform:scale(.95)}
-.pkg b{font-size:15px}.pkg small{font-size:11px;opacity:.72}.pkg .price{font-weight:800;font-size:16px;color:var(--ring,var(--accent))}
-.pkg .get{font-size:12px;font-weight:700;color:var(--ring,var(--accent))}
+.pkg b{font-size:1.08em}.pkg small{font-size:.8em;opacity:.72}.pkg .price{font-weight:800;font-size:1.18em;color:var(--ring,var(--accent))}
+.pkg .get{font-size:.86em;font-weight:700;color:var(--ring,var(--accent))}
 .pkg:nth-child(4n+1){--ring:var(--accent)}.pkg:nth-child(4n+2){--ring:#3346d3}.pkg:nth-child(4n+3){--ring:#9b3fc0}.pkg:nth-child(4n){--ring:#e0322b}
 .t-neon .pkg:nth-child(4n+2),.t-aurora .pkg:nth-child(4n+2){--ring:#8fa2ff}.t-neon .pkg:nth-child(4n+3),.t-aurora .pkg:nth-child(4n+3){--ring:#e29bff}.t-neon .pkg:nth-child(4n),.t-aurora .pkg:nth-child(4n){--ring:#ff8d86}
 .t-neon .pkg{box-shadow:0 0 14px var(--ring),inset 0 0 12px #0008}.t-carbon .pkg{--ring:#ffb400}
 .circles .pkg{border-radius:999px;border-width:3px}
 .tiles .pkg{border-radius:16px}
-.list .pkg{flex-direction:row;justify-content:space-between;text-align:left;border-radius:14px;padding:10px 16px;border-width:0 0 0 5px}
+.list .pkg{flex-direction:row;justify-content:space-between;text-align:left;border-radius:14px;padding:2px 14px;border-width:0 0 0 5px}
 .list .pkg>span:last-child{text-align:right}.list .pkg>span{display:flex;flex-direction:column}
 .circles .pkg>span,.tiles .pkg>span{display:flex;flex-direction:column;align-items:center}
-@media (max-width:340px){.packs.circles{gap:8px}.packs.circles .pkg{width:calc((100% - 16px)/3)}.pkg b{font-size:13px}.pkg .price{font-size:14px}.pkg small,.pkg .get{font-size:10px}}
 .sheet{position:fixed;inset:0;background:#000a;display:flex;align-items:flex-end;justify-content:center;z-index:9}
 .sheet>form,.sheet>div{width:100%;max-width:440px;background:#fff;color:#0f1f1b;border-radius:18px 18px 0 0;padding:20px;animation:up .18s ease-out}
 .sheet button{width:100%;margin-top:6px}.pt .sheet .muted{color:#607570}

@@ -45,23 +45,71 @@ function sheet(pkg) {
   $('input', el)?.focus();
 }
 
+// Choose columns and sizes so the packages are as large as the screen and their number allow
+function fit() {
+  const packs = $('.packs');
+  if (!packs) return;
+  const count = packs.children.length;
+  const layout = theme.layout;
+  const gap = layout === 'circles' ? 6 : count > 6 ? 7 : 10; // circles already have space between them
+  const outer = (el) => el.offsetHeight + parseFloat(getComputedStyle(el).marginTop) + parseFloat(getComputedStyle(el).marginBottom);
+  // height left after everything that is not a package
+  const others = [...box.children].filter((el) => el.className !== 'middle').concat([...$('.middle').children].filter((el) => el !== packs));
+  const free = innerHeight - $('.p-head').offsetHeight - others.reduce((sum, el) => sum + outer(el), 0)
+    - parseFloat(getComputedStyle(packs).marginBottom) - ($('.portal>.foot').offsetHeight + 6) - 22;
+  const size = (cols) => {
+    const rows = Math.ceil(count / cols);
+    const width = Math.floor((packs.clientWidth - gap * (cols - 1)) / cols);
+    const tall = Math.floor((free - gap * (rows - 1)) / rows);
+    const between = (low, high) => Math.max(low, Math.min(high, tall));
+    if (layout === 'list') return { w: packs.clientWidth, h: between(42, 92), score: 0 };
+    if (layout === 'circles') {
+      const d = between(Math.min(width, 96), Math.min(width, 175)); // never too small to read
+      return { w: d, h: d, score: d };
+    }
+    const w = Math.min(width, 190);
+    const h = between(Math.min(w, 76), w);
+    return { w, h, score: Math.sqrt(w * h) };
+  };
+  // the usual number of columns, unless another gives clearly bigger packages
+  const usual = { circles: 3, tiles: 2, list: 1 }[layout];
+  let cols = Math.min(usual, count);
+  let best = size(cols);
+  for (const n of { circles: [2], tiles: [3], list: [] }[layout]) {
+    if (n > count) continue;
+    const other = size(n);
+    if (other.score > best.score * 1.15) { best = other; cols = n; }
+  }
+  const font = layout === 'list' ? Math.min(16, best.h * 0.3) : Math.min(19, Math.min(best.w, best.h * 1.2) * 0.116);
+  // keep the chosen number per row, also when the packages are smaller than the page is wide
+  packs.style.cssText = `--w:${best.w}px;--h:${best.h}px;--gap:${gap}px;--f:${Math.max(11, font).toFixed(1)}px`;
+  if (layout !== 'list') packs.style.padding = `0 ${Math.max(0, Math.floor((packs.clientWidth - cols * best.w - (cols - 1) * gap) / 2) - 1)}px`;
+}
+// the keyboard also changes the height; leave the packages alone while someone is typing
+let width = innerWidth;
+addEventListener('resize', () => {
+  if (width === innerWidth && document.activeElement?.tagName === 'INPUT') return;
+  width = innerWidth;
+  fit();
+});
+
 function home(message = '') {
   const p = info.portal;
   const steps = p.showSteps ? p.steps.split('\n').filter(Boolean) : [];
   document.body.classList.toggle('many', info.packages.length > 6); // smaller header so more fits
-  const rows = Math.ceil(info.packages.length / { circles: 3, tiles: 2, list: 1 }[theme.layout]);
   const items = info.packages.map((x, i) => `<button class="pkg" data-i="${i}">
       <span><b>${esc(x.name)}</b><small>${esc(duration(x.durationValue, x.durationUnit))}${x.downMbps ? ` · ${x.downMbps} Mbps` : ''}${x.devices > 1 ? ` · ${x.devices} devices` : ''}</small></span>
       <span><span class="price">${x.price ? esc(money(x.price, info.currency)) : 'Free'}</span>${x.price ? '' : '<span class="get">Connect free</span>'}</span></button>`).join('');
-  show(`${message ? `<div class="pbox center" role="alert"><b>${esc(message)}</b></div>` : ''}
-    ${device || preview ? '' : '<div class="pbox center muted">Preview only: join the hotspot WiFi to connect.</div>'}
-    ${steps.length ? `<div class="pbox steps"><h2>How to connect</h2><ol>${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+  show(`${steps.length ? `<div class="pbox steps"><h2>How to connect</h2><ol>${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
       ${info.phone ? `<p class="care">Customer care: ${esc(info.phone)}</p>` : ''}</div>` : ''}
-    ${items ? `<div class="packs ${theme.layout}" style="--rows:${rows}">${items}</div>` : '<div class="pbox center">No packages are available right now.</div>'}
+    <div class="middle">${message ? `<div class="pbox center" role="alert"><b>${esc(message)}</b></div>` : ''}
+    ${device || preview ? '' : '<div class="pbox center muted">Preview only: join the hotspot WiFi to connect.</div>'}
+    ${items ? `<div class="packs ${theme.layout}">${items}</div>` : '<div class="pbox center">No packages are available right now.</div>'}
     ${p.showVoucher || info.packages.some((x) => x.devices > 1) ? `<form class="pbox" id="voucher"><label>Have a voucher or sharing code?
       <span class="code-row"><input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="Enter code" required>
       <button>Connect</button></span></label></form>` : ''}
-    ${!steps.length && info.phone ? `<p class="center muted">Need help? Call ${esc(info.phone)}</p>` : ''}`);
+    ${!steps.length && info.phone ? `<p class="center muted">Need help? Call ${esc(info.phone)}</p>` : ''}</div>`);
+  fit();
 
   if (preview) return;
   box.querySelectorAll('.pkg').forEach((b) => {
