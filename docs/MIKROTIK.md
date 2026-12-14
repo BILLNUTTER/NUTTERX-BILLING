@@ -36,3 +36,13 @@ The router needs internet on its WAN port (usually `ether1`).
 | Router offline | `/system script run nutterx-poll`, then `/log print` |
 | Speed limit ignored | `/ip firewall filter print where action=fasttrack-connection` should show disabled; reconnect the phone |
 | Restore original login page | `/ip hotspot profile reset-html-directory` |
+
+## Hotspot sharing block
+With **Allow hotspot users to share** unticked, the router gets:
+- two `raw` rules dropping packets from `nx-hotspot` with TTL 63 or 127 (already forwarded by a phone or PC)
+- a `mangle` rule sending TTL 1 to devices, so they cannot forward replies
+
+Test it: connect phone A to the WiFi, turn on phone A's hotspot, join with phone B. Phone B should get no internet.
+`/ip firewall raw print stats` shows the packets dropped.
+Proxy sharing apps (NetShare, Every Proxy and similar) send traffic as phone A itself and are not stopped.
+Access points plugged into a hotspot port must be in bridge (AP) mode. One working as its own router looks like a sharing phone and is blocked.

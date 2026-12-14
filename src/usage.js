@@ -1,17 +1,18 @@
 // Turns the router's byte counters into usage history and live speed samples
-const { Session, Client, Package, Usage } = require('./models');
+const { Session, Client, Package, Usage, Counter } = require('./models');
 
-const STARTED = Date.now();
-const last = new Map();    // router|username -> previous counters
-const samples = new Map(); // router|username -> recent speeds, newest last
-const watched = new Map(); // router id -> until when someone is looking at a live graph
-
-// the server's local calendar day, as YYYY-MM-DD
+// the local calendar day, as YYYY-MM-DD
 const localDay = (t) => new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
-const watch = (routerId) => watched.set(String(routerId), Date.now() + 20000);
-const isWatched = (routerId) => (watched.get(String(routerId)) || 0) > Date.now();
-const live = (routerId, username) => (samples.get(`${routerId}|${username}`) || []).filter((s) => Date.now() - s.t < 900000);
+const isWatched = (nas) => !!nas.watchUntil && nas.watchUntil > Date.now();
+// someone opened a live graph: ask the router for readings often for a while
+async function watch(nas) {
+  if (nas.watchUntil && nas.watchUntil - Date.now() > 10000) return;
+  nas.watchUntil = new Date(Date.now() + 30000);
+  await nas.save();
+}
+const live = async (routerId, username) => ((await Counter.findOne({ router: routerId, username }))?.samples || [])
+  .filter((s) => Date.now() - s.t < 900000);
 
 async function record(nas, body) {
   const now = Date.now();
@@ -25,13 +26,13 @@ async function record(nas, body) {
 
     let label;
     let packageName;
-    let startedAfterBoot = false;
+    let justStarted = false;
     if (kind === 'H') {
       const s = await Session.findOne({ router: nas._id, username, status: 'active' });
       if (!s) continue;
       label = s.mac;
       packageName = s.packageName;
-      startedAfterBoot = s.startedAt?.getTime() > STARTED;
+      justStarted = now - s.startedAt?.getTime() < 120000;
     } else {
       ppp.push(username);
       const c = await Client.findOne({ router: nas._id, username });
@@ -40,19 +41,20 @@ async function record(nas, body) {
       packageName = (await Package.findById(c.package))?.name;
     }
 
-    const key = `${nas.id}|${username}`;
-    const prev = last.get(key);
-    last.set(key, { up, down, t: now });
-    if (!prev && !startedAfterBoot) continue;
-    const delta = (cur, old) => (old === undefined || cur < old ? cur : cur - old); // counters restart at 0
-    const dUp = delta(up, prev?.up);
-    const dDown = delta(down, prev?.down);
-    const elapsed = prev ? Math.max(1, (now - prev.t) / 1000) : 0;
-    if (elapsed) {
-      const list = samples.get(key) || [];
-      list.push({ t: now, down: (dDown * 8) / elapsed / 1e6, up: (dUp * 8) / elapsed / 1e6 });
-      samples.set(key, list.slice(-120));
+    const found = await Counter.findOne({ router: nas._id, username });
+    const counter = found || (await Counter.create({ router: nas._id, username }));
+    const delta = (cur, old) => (old === undefined || old === null || cur < old ? cur : cur - old); // counters restart at 0
+    // the first reading of someone already online is only a starting point
+    const known = !!found || justStarted;
+    const dUp = known ? delta(up, counter.up) : 0;
+    const dDown = known ? delta(down, counter.down) : 0;
+    const elapsed = found ? Math.max(1, (now - counter.at) / 1000) : 0;
+    Object.assign(counter, { up, down, at: new Date(now) });
+    if (elapsed && elapsed < 180) {
+      counter.samples = [...counter.samples, { t: now, down: (dDown * 8) / elapsed / 1e6, up: (dUp * 8) / elapsed / 1e6 }].slice(-120);
     }
+    await counter.save();
+    if (!known) continue;
 
     const where = { isp: nas.isp, router: nas._id, username, packageName, day };
     const row = (await Usage.findOne(where)) || (await Usage.create({ ...where, kind: kind === 'H' ? 'hotspot' : 'pppoe', label }));
@@ -66,9 +68,7 @@ async function record(nas, body) {
   nas.usageAt = now;
 }
 
-const lastUsage = new Map();
 // Ask often while someone watches, otherwise once a minute
-const due = (nas) => isWatched(nas._id) || Date.now() - (lastUsage.get(nas.id) || 0) > 60000;
-const received = (nas) => lastUsage.set(nas.id, Date.now());
+const due = (nas) => isWatched(nas) || Date.now() - (nas.usageAt || 0) > 60000;
 
-module.exports = { record, watch, live, due, received, localDay };
+module.exports = { record, watch, live, due, localDay };

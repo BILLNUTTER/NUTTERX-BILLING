@@ -1,4 +1,6 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env'), quiet: true });
+// "today" and daily charts follow this time zone, also on hosts that run in UTC
+process.env.TZ = process.env.TIME_ZONE || 'Africa/Nairobi';
 
 const required = ['MONGODB_URI', 'PUBLIC_URL', 'STAFF_PORTAL_KEY', 'STAFF_USERNAME', 'STAFF_PASSWORD', 'JWT_SECRET'];
 const missing = required.filter((k) => !process.env[k]);
@@ -33,4 +35,8 @@ module.exports = {
     portBase: Number(process.env.HUB_PORT_BASE) || 20000,
   },
   testMinutes: Number(process.env.DEFAULT_TEST_MINUTES) || 5,
+  // how often a linked router asks for work; higher means fewer requests but slower connects
+  pollSeconds: Math.min(60, Math.max(3, Math.round(Number(process.env.POLL_SECONDS)) || 5)),
+  // your own domain with a wildcard record gives every ISP a subdomain
+  baseDomain: /^[a-z0-9.-]+\.[a-z]{2,}$/.test(process.env.BASE_DOMAIN || '') ? process.env.BASE_DOMAIN : '',
 };

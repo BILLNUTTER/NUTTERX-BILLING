@@ -20,7 +20,11 @@ router.get('/login-page/:token', (req, res) => res.type('html').send(mikrotik.lo
 router.get('/poll/:token', async (req, res) => {
   const nas = req.nas;
   nas.lastSeen = new Date();
+  // routers linked before the blocking rules changed get the new ones by themselves
+  const outdated = nas.allowSharing === false && nas.sharingRev !== mikrotik.SHARING_REV;
+  if (outdated) nas.sharingRev = mikrotik.SHARING_REV;
   await nas.save();
+  if (outdated) await Command.create({ router: nas._id, type: 'sharing' });
   await sweep();
 
   // resend anything not confirmed in time
@@ -78,6 +82,8 @@ router.post('/report/:token', express.text({ type: () => true, limit: '50kb' }),
   }
   const info = rows.find((r) => r[0] === 'I');
   if (info) req.nas.info = { version: info[1], board: info[2], uptime: info[3], cpu: info[4] };
+  const block = rows.find((r) => r[0] === 'S');
+  if (block) { req.nas.noShareRaw = Number(block[1]) || 0; req.nas.noShareMangle = Number(block[2]) || 0; }
   req.nas.pppOnline = rows.filter((r) => r[0] === 'A').map((r) => r[1]).slice(0, 2000);
   req.nas.lanIps = rows.filter((r) => r[0] === 'L' && !/^(nx-|ether1$)/.test(r[2]) && !wan.has(r[2])).map((r) => String(r[1]).split('/')[0]).slice(0, 5);
   req.nas.reportedAt = new Date();
@@ -86,7 +92,6 @@ router.post('/report/:token', express.text({ type: () => true, limit: '50kb' }),
 });
 
 router.post('/usage/:token', express.text({ type: () => true, limit: '200kb' }), async (req, res) => {
-  usage.received(req.nas);
   await usage.record(req.nas, req.body);
   await req.nas.save();
   res.type('text').send('ok');
@@ -113,6 +118,10 @@ router.get('/ack/:token/:id/:ok', async (req, res) => {
       }
       await session.save();
     }
+  }
+  if (command?.type === 'sharing') {
+    req.nas.reportedAt = null; // ask which rules it has now
+    await req.nas.save();
   }
   if (command?.type === 'apply') {
     req.nas.configStatus = ok ? 'done' : 'failed';

@@ -67,11 +67,15 @@ const Router = model('Router', new Schema({
   pppOnline: { type: [String], default: [] },
   lanIps: { type: [String], default: [] },
   allowSharing: { type: Boolean, default: true }, // may hotspot users share to other devices
+  sharingRev: Number,                             // version of the blocking rules last sent
+  noShareRaw: Number,                             // blocking rules the router says it has
+  noShareMangle: Number,
   remote: { type: Boolean, default: false },      // remote Winbox tunnel requested
   tunnelIndex: Number,
   wgKey: String,
   reportedAt: Date,
   usageAt: Date,
+  watchUntil: Date, // someone is looking at a live graph
   token: { type: String, required: true, unique: true },     // secret, used by the router
   portalKey: { type: String, required: true, unique: true }, // public, used by the captive portal
   lastSeen: Date,
@@ -164,4 +168,14 @@ const Log = model('Log', new Schema({
   action: String,
 }, opts).index({ isp: 1, createdAt: -1 }));
 
-module.exports = { Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage };
+// Last byte counters and recent speeds of each user
+const Counter = model('Counter', indexed(new Schema({
+  router: ref('Router'),
+  username: String,
+  up: Number,
+  down: Number,
+  at: Date,
+  samples: { type: [{ _id: false, t: Number, down: Number, up: Number }], default: [] },
+}, opts), { router: 1, username: 1 }));
+
+module.exports = { Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage, Counter };

@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const compression = require('compression');
@@ -5,6 +6,8 @@ const mongoose = require('mongoose');
 const config = require('./config');
 const { sweep } = require('./sessions');
 const { seedAll, migrateRouters } = require('./lib');
+const { Isp } = require('./models');
+const { ispLink, subdomain, NAME, RESERVED } = require('./links');
 
 const app = express();
 app.disable('x-powered-by');
@@ -16,18 +19,49 @@ app.use((req, res, next) => {
   next();
 });
 
+// One database connection, opened by the first request that needs it (works on Vercel too)
+let ready;
+const connect = () => (ready ||= mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 8000 })
+  .then(async () => { await seedAll(config.testMinutes); await migrateRouters(); })
+  .catch((err) => { ready = undefined; throw err; }));
+
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  connect().then(() => next(), next);
+});
 app.use('/api/staff', require('./routes/staff'));
 app.use('/api/isp', require('./routes/isp'));
 app.use('/api/portal', require('./routes/portal'));
 app.use('/api/router', require('./routes/router'));
 app.use('/api/hub', require('./routes/hub'));
-const pub = path.join(__dirname, '..', 'public');
 app.get('/api/public', (req, res) => res.json(config.contact));
-// "/" is the landing page; "/?billing=..." is the admin portal and "/isp" the ISP portal
-app.get('/', (req, res) => res.sendFile(path.join(pub, req.query.billing === undefined ? 'index.html' : 'app.html')));
-app.get('/isp', (req, res) => res.sendFile(path.join(pub, 'app.html')));
-app.use('/fonts', express.static(path.join(pub, 'fonts'), { maxAge: '30d' }));
-app.use(express.static(pub));
+app.get('/api/public/isp/:slug', async (req, res) => {
+  const slug = String(req.params.slug).toLowerCase();
+  const isp = NAME.test(slug) && (await Isp.findOne({ username: slug }));
+  if (!isp) return res.status(404).json({ error: 'No ISP account with that username' });
+  res.json({ name: isp.name, link: ispLink(isp.username) });
+});
+
+/* Pages. They are read once; reading them this way also makes hosts such as Vercel include them. */
+const pub = path.join(__dirname, '..', 'public');
+const home = fs.readFileSync(path.join(__dirname, '..', 'public', 'home.html'), 'utf8');
+const dashboard = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.html'), 'utf8');
+const sendDashboard = (res, slug = '') => res.type('html').send(dashboard.replace('name="isp" content=""', `name="isp" content="${slug}"`));
+
+// "/" is the landing page, "/?billing=..." the admin portal, and each ISP has /<username> or <username>.<domain>
+app.get('/', (req, res) => {
+  const slug = subdomain(req.hostname);
+  if (req.query.billing !== undefined || slug) return sendDashboard(res, slug);
+  res.type('html').send(home);
+});
+app.get('/isp', (req, res) => sendDashboard(res));
+// files whose address carries a version never change, so browsers may keep them
+app.use(express.static(pub, { index: false, setHeaders: (res) => { if (res.req.query.v) res.set('Cache-Control', 'public, max-age=31536000, immutable'); } }));
+app.get('/:slug', (req, res, next) => {
+  const slug = req.params.slug.toLowerCase();
+  if (!NAME.test(slug) || RESERVED.has(slug) || /\.(js|css|html|ico|png|svg|txt|json|map|php)$/.test(slug)) return next();
+  sendDashboard(res, slug);
+});
 
 app.use((err, req, res, next) => {
   if (err.name === 'CastError') return res.status(404).json({ error: 'Not found' });
@@ -35,10 +69,11 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ error: 'Something went wrong' });
 });
 
-mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 8000 })
-  .then(async () => {
-    await seedAll(config.testMinutes);
-    await migrateRouters();
+module.exports = app;
+
+// On Vercel the platform runs the app; anywhere else we start the server ourselves
+if (!process.env.VERCEL) {
+  connect().then(() => {
     app.listen(config.port, '0.0.0.0', () => {
       console.log(`NUTTERX BILLING SYSTEM running on port ${config.port}`);
       console.log(`Website:      ${config.publicUrl}/`);
@@ -46,8 +81,8 @@ mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 8000 })
       console.log(`Admin portal: ${config.publicUrl}/?billing=${config.staffKey}`);
       setInterval(() => sweep().catch((e) => console.error(e.message)), 10000);
     });
-  })
-  .catch((err) => {
+  }).catch((err) => {
     console.error(`Cannot connect to MongoDB: ${err.message}`);
     process.exit(1);
   });
+}

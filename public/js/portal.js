@@ -6,6 +6,7 @@ const preview = q.has('preview'); // shown inside the dashboard, nothing is sent
 const device = !!(mac && ip);
 const box = $('#box');
 let info, ticker, leave, theme;
+let acted = false; // the customer has already pressed something
 
 // Loading an outside page makes the phone notice it is online and leave the sign-in screen
 const onlineUrl = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
@@ -44,20 +45,35 @@ function sheet(pkg) {
   $('input', el)?.focus();
 }
 
+// Share the packages over rows that are always full: 5 become 3+2, 10 become 3+3+2+2.
+// The page is a grid of 6 columns, so the answer is how many columns each package takes.
+function rowsOf(count, perRow) {
+  const rows = Math.ceil(count / perRow);
+  const spans = [];
+  for (let r = 0; r < rows; r++) {
+    const inRow = Math.floor(count / rows) + (r < count % rows ? 1 : 0);
+    for (let i = 0; i < inRow; i++) spans.push(6 / inRow);
+  }
+  return { rows, spans, widest: Math.ceil(count / rows) };
+}
+
 function home(message = '') {
   const p = info.portal;
   const steps = p.showSteps ? p.steps.split('\n').filter(Boolean) : [];
-  const items = info.packages.map((x, i) => `<button class="pkg" data-i="${i}">
+  // up to three packages get a full row each, so the screen is not left half empty
+  const grid = rowsOf(info.packages.length, info.packages.length <= 3 ? 1 : { circles: 3, tiles: 2, list: 1 }[theme.layout]);
+  document.body.classList.toggle('many', info.packages.length > 6); // smaller header so more fits
+  const items = info.packages.map((x, i) => `<button class="pkg" data-i="${i}" style="grid-column:span ${grid.spans[i]}">
       <span><b>${esc(x.name)}</b><small>${esc(duration(x.durationValue, x.durationUnit))}${x.downMbps ? ` · ${x.downMbps} Mbps` : ''}${x.devices > 1 ? ` · ${x.devices} devices` : ''}</small></span>
       <span><span class="price">${x.price ? esc(money(x.price, info.currency)) : 'Free'}</span>${x.price ? '' : '<span class="get">Connect free</span>'}</span></button>`).join('');
   show(`${message ? `<div class="pbox center" role="alert"><b>${esc(message)}</b></div>` : ''}
     ${device || preview ? '' : '<div class="pbox center muted">Preview only: join the hotspot WiFi to connect.</div>'}
     ${steps.length ? `<div class="pbox steps"><h2>How to connect</h2><ol>${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
       ${info.phone ? `<p class="care">Customer care: ${esc(info.phone)}</p>` : ''}</div>` : ''}
-    ${items ? `<div class="packs ${theme.layout}">${items}</div>` : '<div class="pbox center">No packages are available right now.</div>'}
+    ${items ? `<div class="packs ${theme.layout}" style="--rows:${grid.rows};--cols:${grid.widest}">${items}</div>` : '<div class="pbox center">No packages are available right now.</div>'}
     ${p.showVoucher || info.packages.some((x) => x.devices > 1) ? `<form class="pbox" id="voucher"><label>Have a voucher or sharing code?
-      <input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="Enter code" required></label>
-      <button style="width:100%">Connect with code</button></form>` : ''}
+      <span class="code-row"><input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="Enter code" required>
+      <button>Connect</button></span></label></form>` : ''}
     ${!steps.length && info.phone ? `<p class="center muted">Need help? Call ${esc(info.phone)}</p>` : ''}`);
 
   if (preview) return;
@@ -73,6 +89,7 @@ function home(message = '') {
 }
 
 async function start(button, path, body) {
+  acted = true;
   button.disabled = true;
   button.classList.add('busy');
   try {
@@ -125,7 +142,7 @@ function follow(s, leaveAfter = 0) {
 
 if (preview) {
   addEventListener('message', (e) => {
-    if (e.origin !== location.origin) return;
+    if (e.origin !== location.origin || !e.data?.portal) return;
     info = e.data;
     paint();
     home();
@@ -133,10 +150,21 @@ if (preview) {
   parent.postMessage('portal-ready', location.origin);
 } else {
   (async () => {
+    // show the packages seen last time at once, then update them
+    const stored = `nx-portal-${key}`;
+    let before = '';
     try {
-      info = await api(`/portal/${key}?mac=${encodeURIComponent(mac)}`);
-      paint();
-      info.session ? follow(info.session) : home();
-    } catch (err) { card(`<p>${esc(err.message)}</p>`); }
+      before = localStorage.getItem(stored) || '';
+      if (before) { info = JSON.parse(before); paint(); home(); }
+    } catch { before = ''; }
+    try {
+      const fresh = await api(`/portal/${key}?mac=${encodeURIComponent(mac)}`);
+      const { session, ...offer } = fresh;
+      info = fresh;
+      try { localStorage.setItem(stored, JSON.stringify(offer)); } catch { /* storage off */ }
+      if (acted) return;
+      if (session) { paint(); follow(session); }
+      else if (JSON.stringify(offer) !== before && !$('#voucher input')?.value && !$('.sheet')) { paint(); home(); }
+    } catch (err) { if (!before) card(`<p>${esc(err.message)}</p>`); }
   })();
 }

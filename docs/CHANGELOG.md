@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8
+- Hotspot sharing block: also drops traffic that arrives already forwarded (TTL 63/127), switches FastTrack off and restarts open connections
+- The router reports its blocking rules and the Routers page shows the result
+- Routers with sharing already blocked receive the new rules automatically
+
+## 0.7
+- Captive portal: packages fill the screen in full rows (5 show as 3+2, 10 as 3+3+2+2, three or fewer get a row each)
+- Compact voucher box; smaller header when there are more than 6 packages
+
+## 0.6
+- Each ISP has its own sign-in link (`/<username>`, or a subdomain with your own domain)
+- Works properly on Vercel: exported app, one shared database connection, live graphs kept in the database
+- Sections open at once from the last data; main lists load together
+- "What's new" section, bottom bar on phones, new landing page and sign-in screens
+- Honeycomb portal uses the normal font
+- New settings: `POLL_SECONDS`, `BASE_DOMAIN`, `TIME_ZONE`
+- New ISP usernames use letters, numbers and dashes
+
 ## 0.5
 - Captive portal: eight designs with live preview, your own heading and instruction steps
 - One row per customer: entries with the same device or the same IP on a router are merged

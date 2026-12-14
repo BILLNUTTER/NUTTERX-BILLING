@@ -9,6 +9,7 @@ const { sign, requireRole, safeEqual, loginLimit } = require('../auth');
 const { isOnline, disconnect, OPEN } = require('../sessions');
 const { statement } = require('../billing');
 const { log, seedIsp, weekChart, onePerClient } = require('../lib');
+const { ispLink, NEW_NAME, RESERVED } = require('../links');
 
 router.post('/login', loginLimit, (req, res) => {
   const { key, username, password } = req.body;
@@ -57,18 +58,18 @@ router.get('/isps', async (req, res) => {
     plans: plans.map((p) => ({ id: p._id, name: p.name })),
     isps: await Promise.all(isps.map(async (i) => {
       const bill = await statement(i);
-      return { ...i, routers: count(routers, i._id), online: count(active, i._id), planName: bill.plan?.name, balance: bill.balance, currency: bill.currency };
+      return { ...i, link: ispLink(i.username), routers: count(routers, i._id), online: count(active, i._id), planName: bill.plan?.name, balance: bill.balance, currency: bill.currency };
     })),
   });
 });
 
 router.post('/isps', async (req, res) => {
   const { name = '', username = '', password = '', phone = '', email = '' } = req.body;
-  if (!String(name).trim() || !/^[a-z0-9._-]{3,30}$/i.test(username) || String(password).length < 6) {
-    return res.status(400).json({ error: 'Enter a name, a username (3-30 letters or numbers) and a password of 6+ characters' });
+  if (!String(name).trim() || !NEW_NAME.test(String(username).toLowerCase()) || String(password).length < 6) {
+    return res.status(400).json({ error: 'Enter a name, a username (3-30 letters, numbers or dashes) and a password of 6+ characters' });
   }
-  // "admin" marks our own actions in activity logs, so no ISP may use it
-  if (String(username).toLowerCase() === 'admin' || (await Isp.exists({ username: String(username).toLowerCase() }))) {
+  // page names are reserved, and "admin" also marks our own actions in activity logs
+  if (RESERVED.has(String(username).toLowerCase()) || (await Isp.exists({ username: String(username).toLowerCase() }))) {
     return res.status(409).json({ error: 'That username is taken' });
   }
   const isp = await Isp.create({

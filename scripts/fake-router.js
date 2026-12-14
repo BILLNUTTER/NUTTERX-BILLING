@@ -11,8 +11,9 @@ if (!token) {
 
 const bridges = { ether1: '', ether2: 'bridge', ether3: 'bridge', ether4: 'bridge', ether5: 'bridge', wlan1: 'bridge' };
 const report = () => Object.entries(bridges).map(([n, b]) => `P|${n}|${n.startsWith('wlan') ? 'wlan' : 'ether'}|${b}|${n === 'ether1' || n === 'ether2'}`)
-  .concat('W|ether1', 'I|7.16 (stable)|RB951Ui (simulated)|1d2h|7').join('\n');
+  .concat(`S|${noShare.raw}|${noShare.mangle}`, 'W|ether1', 'I|7.16 (stable)|RB951Ui (simulated)|1d2h|7').join('\n');
 
+const noShare = { raw: 0, mangle: 0 }; // hotspot sharing block rules
 const online = new Map(); // key -> counters, to fake traffic
 const post = (path, body) => fetch(`${base}/${path}/${token}`, { method: 'POST', body });
 
@@ -21,6 +22,10 @@ async function run(script) {
   if (script.includes('/api/router/usage/')) {
     for (const c of online.values()) { c.up += 100000 + Math.random() * 200000; c.down += 500000 + Math.random() * 2000000; }
     await post('usage', [...online].map(([key, c]) => `${key}|${Math.round(c.up)}|${Math.round(c.down)}`).join('\n'));
+  }
+  if (script.includes('raw remove [find comment="nutterx-noshare"]')) {
+    noShare.raw = (script.match(/firewall raw add [^\n]*nutterx-noshare/g) || []).length;
+    noShare.mangle = (script.match(/firewall mangle add [^\n]*nutterx-noshare/g) || []).length;
   }
   const apply = script.match(/\/apply\/[a-f0-9]+\/([a-f0-9]+)/);
   if (apply) {

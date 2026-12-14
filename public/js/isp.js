@@ -24,6 +24,9 @@ const ispViews = (call, me, reload, repaint) => {
     toast('Package saved');
     reload();
   });
+  const linkCard = () => `<div class="card signin"><div><span class="muted">Your sign-in link</span><a href="${esc(me().link)}">${esc(me().link)}</a></div>
+    ${actionButton('Copy link', 'copy', { text: me().link })}</div>`;
+  const copyLink = async ({ text }) => { await copy(text); toast('Copied'); };
   const userLink = (kind, id, text) => `<a href="#/user/${kind}/${id}">${esc(text)}</a>`;
   const sessionRows = (sessions) => sessions.map((s) => [
     userLink('hotspot', s._id, s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
@@ -107,7 +110,10 @@ const ispViews = (call, me, reload, repaint) => {
         ${table(['Port', 'Used for', 'Cable / link', ''], rows, 'No ports reported.')}
         <h3 style="margin-top:18px">Hotspot sharing</h3>
         <label><input type="checkbox" data-change="sharing" data-id="${r.id}" ${r.allowSharing ? 'checked' : ''}>Allow hotspot users to share their connection with other devices</label>
-        <p class="muted">Untick to stop phones from turning on their own hotspot for others. It works for most devices, not all.</p>
+        ${r.allowSharing ? '' : `<p>${{ on: `${badge('blocking', 'on')} The router confirms the block is in place.`,
+          partial: `${badge('partly blocked', 'warn')} The router only accepted some of the rules.`,
+          waiting: `${badge('waiting', 'warn')} Waiting for the router to confirm.` }[r.shareBlock]}</p>`}
+        <p class="muted">Untick to stop phones from sharing over their own hotspot. Sharing apps that work as a proxy (such as NetShare or Every Proxy) look like the phone itself and cannot be blocked this way.</p>
         ${remoteBox(r)}`;
     }
     return `<div class="card" data-router="${r.id}"><div class="head"><h2>${esc(r.name)} ${routerState(r)}</h2></div>
@@ -148,13 +154,13 @@ const ispViews = (call, me, reload, repaint) => {
           [stats.routers > 0, 'Add a MikroTik router', '#/routers'], [stats.online > 0, 'Get the router online', '#/routers'],
           [stats.packages > 0, 'Have a package on the portal', '#/packages'], [stats.total > 0, 'Connect your first device', '#/help'],
         ];
-        return `<div class="stats">${stat('Users online', stats.active)}${stat('Routers online', `${stats.online} / ${stats.routers}`)}
+        return `${linkCard()}<div class="stats">${stat('Users online', stats.active)}${stat('Routers online', `${stats.online} / ${stats.routers}`)}
           ${stat('Customers', stats.customers, 'devices seen')}${stat('PPPoE clients', stats.clients)}${stat('Connections', stats.total, 'all time')}${stat('Unused vouchers', stats.vouchers)}</div>
           <div class="grid2">${panel('Connections, last 7 days', chart(days))}
           ${panel('Setup checklist', steps.map(([done, text, link]) => `<div class="check">${done ? badge('done', 'on') : badge('to do', 'warn')}<a href="${link}">${text}</a></div>`).join(''))}</div>
           ${panel('Latest connections', table(sessionHead, sessionRows(recent), 'Nobody has connected yet.'))}`;
       },
-      actions: { kick },
+      actions: { kick, copy: copyLink },
     },
     active: {
       group: 'Network', title: 'Users', icon: 'wifi', live: true,
@@ -191,7 +197,7 @@ const ispViews = (call, me, reload, repaint) => {
       changes: {
         async sharing({ id }, box) {
           const allow = box.checked; // shown at once; put back if saving fails
-          routerData.find((r) => r.id === id).allowSharing = allow;
+          Object.assign(routerData.find((r) => r.id === id), { allowSharing: allow, shareBlock: 'waiting' });
           toast(allow ? 'Sharing allowed' : 'Sharing blocked');
           try { await call(`/routers/${id}/sharing`, { method: 'PUT', body: { allow } }); }
           catch (err) { routerData.find((r) => r.id === id).allowSharing = !allow; box.checked = !allow; throw err; }
@@ -354,7 +360,7 @@ const ispViews = (call, me, reload, repaint) => {
       async render() {
         const { portal } = me();
         ({ packages } = await call('/packages'));
-        design = { ...portal };
+        if (!$('[data-form=portal][data-dirty]')) design = { ...portal };
         const thumb = (t) => `<button type="button" class="design" data-do="pick" data-id="${t.id}" aria-pressed="${t.id === design.theme}">
           <div class="thumb pt t-${t.id}" style="--accent:${t.color}"><i></i><div class="mini ${t.layout}">${'<span></span>'.repeat(t.layout === 'list' ? 4 : 6)}</div></div>
           <b>${t.name}</b><small>${t.about}</small></button>`;
@@ -395,7 +401,7 @@ const ispViews = (call, me, reload, repaint) => {
       group: 'Account', title: 'Settings', icon: 'gear',
       async render() {
         const m = me();
-        return `<div class="grid2"><form class="card" data-form="profile"><h2>Business profile</h2>
+        return `${linkCard()}<div class="grid2"><form class="card" data-form="profile"><h2>Business profile</h2>
           ${field({ name: 'name', label: 'Business name', value: m.name, required: true, maxlength: 60 })}
           ${field({ name: 'phone', label: 'Support phone', value: m.phone, maxlength: 30 })}
           ${field({ name: 'email', label: 'Email', type: 'email', value: m.email, maxlength: 80 })}
@@ -404,12 +410,14 @@ const ispViews = (call, me, reload, repaint) => {
           ${m.asAdmin ? '<p>Reset this password from the admin ISPs page.</p>' : `${field({ name: 'current', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' })}
           ${field({ name: 'next', label: 'New password', type: 'password', minlength: 6, required: true, autocomplete: 'new-password' })}<button>Change password</button>`}</form></div>`;
       },
+      actions: { copy: copyLink },
       forms: {
         async profile(body) { await call('/profile', { method: 'PUT', body }); toast('Profile saved'); reload(true); },
         async password(body, form) { await call('/password', { method: 'PUT', body }); form.reset(); toast('Password changed'); },
       },
     },
     activity: { group: 'Account', title: 'Activity', icon: 'list', async render() { return panel('Activity log', logTable((await call('/logs')).logs), searchBox); } },
+    news: { group: 'Account', title: 'What’s new', icon: 'star', async render() { return releaseNotes('isp'); } },
     help: { group: 'Account', title: 'Help', icon: 'help', async render() { return ISP_HELP; } },
   };
 };

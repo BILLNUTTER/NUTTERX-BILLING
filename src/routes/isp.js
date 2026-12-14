@@ -2,13 +2,14 @@
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage } = require('../models');
+const { Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage, Counter } = require('../models');
 const { sign, requireRole, loginLimit } = require('../auth');
 const { disconnect, syncClient, sweep, isOnline, OPEN } = require('../sessions');
 const { installCommand, winboxAddress, PORT_NAME } = require('../mikrotik');
 const { hub } = require('../config');
 const usage = require('../usage');
 const { statement } = require('../billing');
+const { ispLink } = require('../links');
 const { readPackage, log, voucherCode, weekChart, addPeriod, clientIds, onePerClient } = require('../lib');
 const { THEMES } = require('../../public/js/themes');
 
@@ -35,6 +36,8 @@ const routerView = (r) => ({
   id: r.id, name: r.name, lastSeen: r.lastSeen, online: isOnline(r),
   configStatus: r.configStatus, configuredAt: r.configuredAt, ports: r.ports,
   interfaces: r.interfaces, info: r.info, pppOnline: r.pppOnline, lanIps: r.lanIps, allowSharing: r.allowSharing !== false,
+  // what the router itself last reported about the blocking rules
+  shareBlock: r.noShareRaw >= 2 && r.noShareMangle >= 1 ? 'on' : r.noShareRaw || r.noShareMangle ? 'partial' : 'waiting',
   remote: { available: hub.enabled, on: !!r.remote, ready: !!(r.remote && r.wgKey), address: r.remote && hub.enabled ? winboxAddress(r) : null },
   command: installCommand(r), portalPath: `/portal.html?r=${r.portalKey}`,
 });
@@ -48,7 +51,7 @@ const sessionList = async (filter, limit = 200) => {
 
 router.get('/me', (req, res) => {
   const { name, username, phone, email, currency, portal, blockedMacs } = req.isp;
-  res.json({ name, username, phone, email, currency, portal, blockedMacs, asAdmin: req.asAdmin });
+  res.json({ name, username, phone, email, currency, portal, blockedMacs, asAdmin: req.asAdmin, link: ispLink(username) });
 });
 
 router.get('/overview', async (req, res) => {
@@ -177,6 +180,9 @@ router.put('/routers/:id/sharing', async (req, res) => {
   const found = await Router.findOne(mine(req, { _id: req.params.id }));
   if (!found) return res.status(404).json({ error: 'Router not found' });
   found.allowSharing = !!req.body.allow;
+  found.sharingRev = require('../mikrotik').SHARING_REV;
+  found.noShareRaw = 0;
+  found.noShareMangle = 0;
   await found.save();
   await Command.deleteMany({ router: found._id, type: 'sharing' });
   await Command.create({ router: found._id, type: 'sharing' });
@@ -210,6 +216,7 @@ router.delete('/routers/:id', async (req, res) => {
   await Command.deleteMany({ router: found._id });
   await Session.deleteMany({ router: found._id });
   await Usage.deleteMany({ router: found._id });
+  await Counter.deleteMany({ router: found._id });
   log(req.isp._id, req.actor, `Deleted router ${found.name}`);
   res.json({ ok: true });
 });
@@ -372,7 +379,7 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
   // always show the device's newest connection
   if (hotspot) item = (await Session.find(mine(req, { mac: item.mac })).sort('-createdAt').limit(1))[0];
   const nas = await Router.findOne(mine(req, { _id: item.router }));
-  if (nas) usage.watch(nas._id);
+  if (nas) await usage.watch(nas);
   // every address this client has used
   let macs = [];
   if (hotspot) {
@@ -395,7 +402,7 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
       online: hotspot ? item.status === 'active' : !!nas && isOnline(nas) && nas.pppOnline.includes(item.username),
       startedAt: item.startedAt || item.createdAt, expiresAt: item.expiresAt,
     },
-    live: nas ? usage.live(nas.id, item.username) : [],
+    live: nas ? await usage.live(nas._id, item.username) : [],
     totals: { down: sum('down'), up: sum('up'), seconds: sum('seconds') },
     days: rows, history,
   });

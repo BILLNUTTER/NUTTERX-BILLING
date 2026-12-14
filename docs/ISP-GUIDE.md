@@ -1,6 +1,7 @@
 # ISP guide
 
-Sign in at `PUBLIC_URL/isp`.
+Sign in at your own link, `PUBLIC_URL/<username>`. It is shown on Overview and Settings.
+`PUBLIC_URL/isp` asks for your username and takes you there.
 
 ## Sections
 | Section | Use it to |

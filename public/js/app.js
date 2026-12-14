@@ -1,17 +1,40 @@
-// Sign-in, sidebar and page switching. "/?billing=<key>" is the admin portal, "/isp" the ISP portal.
+// Sign-in, sidebar and page switching.
+// Admin: "/?billing=<key>". Each ISP: "/<username>" (or its subdomain). "/isp" finds an ISP's page.
 const billingKey = new URLSearchParams(location.search).get('billing');
 const role = billingKey === null ? 'isp' : 'staff';
-const store = `nx-${role}-token`;
+const pathName = decodeURIComponent(location.pathname.split('/')[1] || '').toLowerCase();
+const slug = role === 'staff' ? '' : $('meta[name=isp]').content || (['isp', 'app.html'].includes(pathName) ? '' : pathName);
+const store = role === 'staff' ? 'nx-staff-token' : `nx-isp-${slug}-token`;
 const app = $('#app');
 let token = sessionStorage.getItem(store);
 let views, current, me, timer;
 let drawing = 0;
-const cache = new Map(); // last copy of each page, shown at once while fresh data loads
 let painted = '';
 
+/* The last answer for each page is kept, so a section can be shown before the server replies */
+let answers = new Map();
+let peeking = false; // true while drawing from kept answers only
+const cacheKey = () => `nx-cache-${(token || '').slice(-16)}`;
+function loadAnswers() {
+  try { answers = new Map(Object.entries(JSON.parse(sessionStorage.getItem(cacheKey())) || {})); } catch { answers = new Map(); }
+}
+function keep() {
+  // PPPoE passwords and large history pages stay out of storage
+  const stored = [...answers].filter(([path]) => !/clients|profile-of|statement/.test(path));
+  try { sessionStorage.setItem(cacheKey(), JSON.stringify(Object.fromEntries(stored))); } catch { /* storage full or off */ }
+}
+
 const call = async (path, opts = {}) => {
+  const read = !opts.method;
+  if (peeking) {
+    if (read && answers.has(path)) return answers.get(path);
+    throw new Error('not loaded yet');
+  }
+  const used = token;
   try {
-    return await api(`/${role}${path}`, { ...opts, token });
+    const result = await api(`/${role}${path}`, { ...opts, token });
+    if (read && used === token) { answers.set(path, result); keep(); }
+    return result;
   } catch (err) {
     if (err.status === 401 && token) logout();
     throw err;
@@ -29,50 +52,99 @@ async function copy(text) {
 
 function logout() {
   clearInterval(timer);
-  cache.clear();
   closeModal();
+  sessionStorage.removeItem(cacheKey());
   sessionStorage.removeItem(store);
+  answers.clear();
   token = null;
+  me = null;
   showLogin();
 }
 
-function showLogin() {
+/* Sign in */
+const logo = '<a class="logo" href="/"><i>N</i>NUTTERX BILLING SYSTEM</a>';
+function authPage(title, about, form) {
+  app.innerHTML = `<div class="auth"><div class="auth-card">
+    <aside>${logo}<div><h1>${title.side}</h1><ul>${title.points.map((t) => `<li>${t}</li>`).join('')}</ul></div><span>${about}</span></aside>
+    <section><div class="auth-form"><div class="auth-logo">${logo}</div>${form}
+      <p class="center muted"><a href="/">← Back to the website</a></p></div></section></div></div>`;
+}
+const ISP_SIDE = { side: 'Your hotspot business, in one place', points: ['Packages with speed limits', 'Voucher codes you can print', 'Live view of who is online'] };
+const STAFF_SIDE = { side: 'Administration console', points: ['Manage every ISP account', 'Monitor routers and users', 'Set billing packages'] };
+
+// "/isp": ask for the username, then go to that ISP's own page
+function showFinder() {
+  authPage(ISP_SIDE, 'Need an account? Contact NUTTERX.', `<form id="find"><h1>ISP sign in</h1><p class="muted">Each ISP has its own sign-in page. Enter your username to open yours.</p>
+    <label>Username<input name="username" autocomplete="username" autocapitalize="none" required></label>
+    <div class="error" role="alert"></div><button>Continue</button></form>`);
+  $('#find').onsubmit = (e) => {
+    e.preventDefault();
+    const username = e.target.elements.username.value.trim().toLowerCase();
+    busy(e.submitter, async () => {
+      try {
+        const link = new URL((await api(`/public/isp/${encodeURIComponent(username)}`)).link);
+        // stay on the site that is open, unless the ISP has a subdomain of their own
+        location.assign(link.pathname === '/' ? link.href : `/${encodeURIComponent(username.trim().toLowerCase())}`);
+      }
+      catch (err) { $('#find .error').textContent = err.message; }
+    });
+  };
+}
+
+async function showLogin() {
   const admin = role === 'staff';
-  app.innerHTML = `<div class="auth"><aside><a class="logo" href="/"><i>N</i>NUTTERX BILLING SYSTEM</a>
-      <div><h1>${admin ? 'Administration console' : 'Your hotspot business, in one place'}</h1>
-      <ul>${(admin ? ['Manage every ISP account', 'Monitor routers and users', 'Add packages for any ISP']
-    : ['Packages with speed limits', 'Voucher codes you can print', 'Live view of who is online']).map((t) => `<li>${t}</li>`).join('')}</ul></div>
-      <span class="muted">${admin ? 'Authorised NUTTERX staff only.' : 'Need an account? Contact NUTTERX.'}</span></aside>
-    <section><form id="login"><h1>${admin ? 'Admin sign in' : 'ISP sign in'}</h1><p class="muted">Enter your username and password.</p>
-      <label>Username<input name="username" autocomplete="username" required></label>
+  if (!admin && !slug) return showFinder();
+  let name = '';
+  if (!admin) {
+    try { ({ name } = await api(`/public/isp/${encodeURIComponent(slug)}`)); }
+    catch (err) {
+      showFinder();
+      $('#find .error').textContent = err.status === 404 ? `There is no ISP account called “${slug}”.` : err.message;
+      return;
+    }
+  }
+  document.title = admin ? 'Admin · NUTTERX' : `${name} · Sign in`;
+  authPage(admin ? STAFF_SIDE : ISP_SIDE, admin ? 'Authorised NUTTERX staff only.' : 'Powered by NUTTERX.',
+    `<form id="login"><h1>${admin ? 'Admin sign in' : esc(name)}</h1><p class="muted">${admin ? 'Enter your username and password.' : `Sign in as <b>${esc(slug)}</b>`}</p>
+      ${admin ? '<label>Username<input name="username" autocomplete="username" required></label>' : `<input name="username" autocomplete="username" value="${esc(slug)}" hidden>`}
       <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
       <label><input type="checkbox" id="peek">Show password</label>
       <div class="error" role="alert"></div><button>Sign in</button>
-      <p class="muted" style="margin-top:14px"><a href="/">← Back to the website</a></p></form></section></div>`;
+      ${admin ? '' : '<p class="center muted"><a href="/isp">Not your account?</a></p>'}</form>`);
   $('#peek').onchange = (e) => { $('[name=password]').type = e.target.checked ? 'text' : 'password'; };
-  $('#login').onsubmit = async (e) => {
+  $('#login').onsubmit = (e) => {
     e.preventDefault();
     const { username, password } = formData(e.target);
-    try {
-      ({ token } = await api(`/${role}/login`, { method: 'POST', body: { username, password, ...(admin && { key: billingKey }) } }));
-      sessionStorage.setItem(store, token);
-      if (admin) sessionStorage.setItem('nx-billing-key', billingKey);
-      start();
-    } catch (err) { $('#login .error').textContent = err.message; }
+    busy(e.submitter, async () => {
+      try {
+        ({ token } = await api(`/${role}/login`, { method: 'POST', body: { username, password, ...(admin && { key: billingKey }) } }));
+        sessionStorage.setItem(store, token);
+        if (admin) sessionStorage.setItem('nx-billing-key', billingKey);
+        await start();
+      } catch (err) { $('#login .error').textContent = err.message; }
+    });
   };
 }
+
+/* Dashboard frame */
+// shortcuts in the bar at the bottom of phone screens
+const TABS = { isp: ['overview', 'active', 'routers', 'packages'], staff: ['overview', 'isps', 'sessions', 'routers'] };
+const seenRelease = () => { try { return localStorage.getItem('nx-release'); } catch { return null; } };
 
 function shell() {
   let group = '';
   const links = Object.entries(views).filter(([, v]) => !v.hidden).map(([id, v]) => {
     const head = v.group !== group ? `<h4>${(group = v.group)}</h4>` : '';
-    return `${head}<a class="nav" href="#/${id}" data-view="${id}">${icon(v.icon)}${v.title}</a>`;
+    const fresh = id === 'news' && seenRelease() !== RELEASES[0].version ? '<em>new</em>' : '';
+    return `${head}<a class="nav" href="#/${id}" data-view="${id}">${icon(v.icon)}${v.title}${fresh}</a>`;
   }).join('');
+  const tabs = TABS[role].map((id) => `<a href="#/${id}" data-view="${id}">${icon(views[id].icon)}<span>${views[id].title}</span></a>`).join('');
   app.innerHTML = `<div class="shell"><nav class="side"><a class="logo" href="/"><i>N</i>NUTTERX BILLING</a>${links}
       <div class="who"><div id="who"></div><button id="out">Sign out</button></div></nav>
     <div class="main">${me?.asAdmin ? `<div class="banner">You are viewing this ISP account as admin. <button class="small" id="back">Return to admin</button></div>` : ''}
-      <header class="top"><button class="ghost small menu" id="menu" aria-label="Menu">☰</button><h1 id="title"></h1><span class="muted" id="sub"></span></header>
-      <div class="content" id="view"></div></div><div class="shade"></div></div>`;
+      <header class="top"><h1 id="title"></h1><span class="muted" id="sub"></span></header>
+      <div class="content" id="view"></div></div><div class="shade"></div>
+    <nav class="tabbar">${tabs}<button type="button" id="menu">${icon('list')}<span>More</span></button></nav></div>`;
   whoami();
 }
 
@@ -85,7 +157,7 @@ function whoami() {
 const route = () => {
   const [name, ...params] = location.hash.slice(2).split('/'); // for example #/user/hotspot/<id>
   const id = name in views ? name : 'overview';
-  return { id, params, view: views[id], at: `${id}/${params.join('/')}` };
+  return { id, params, view: views[id] };
 };
 
 // Change the page only when something is different, keeping the search text
@@ -100,42 +172,55 @@ function paint(html) {
 // Redraw from data already on screen, for buttons that need no server
 const repaint = () => { painted = ''; paint(current.local()); };
 
+// is the person in the middle of filling something in?
+const editing = () => !!$('#view [data-dirty]') || document.activeElement?.matches('#view input:not([type=checkbox]):not(.search),#view select,#view textarea');
+
 // Draw the current page. Background refreshes are silent and never interrupt typing.
 async function draw(silent = false) {
-  const { params, view, at } = route();
-  const mine = ++drawing;
+  const { params, view } = route();
+  const turn = ++drawing;
   try {
     const html = await view.render(...params);
-    cache.set(at, html);
-    if (mine !== drawing || !$('#view')) return;
+    if (turn !== drawing || !$('#view') || (silent && editing())) return;
     current = view;
     if (!silent) painted = '';
     paint(html);
   } catch (err) {
-    if (!silent && token) toast(err.message, true);
+    if (token && (!silent || $('#view .skeleton'))) toast(err.message, true);
   }
 }
 
-// Switching pages reacts immediately, then fills in fresh data
-function go() {
-  const { id, view, at } = route();
+// Switching pages shows the kept copy immediately, then fills in fresh data
+async function go() {
+  const { id, params, view } = route();
+  const turn = ++drawing;
   closeModal();
   $('.shell').classList.remove('open');
   $('#title').textContent = view.title;
-  document.querySelectorAll('.side a.nav').forEach((a) => a.classList.toggle('active', a.dataset.view === (view.parent || id)));
+  const section = view.parent || id;
+  document.querySelectorAll('[data-view]').forEach((a) => a.classList.toggle('active', a.dataset.view === section));
+  if (id === 'news') {
+    try { localStorage.setItem('nx-release', RELEASES[0].version); } catch { /* storage off */ }
+    $('.side a[data-view=news] em')?.remove();
+  }
   current = view;
   painted = '';
-  paint(cache.get(at) || '<div class="skeleton"></div><div class="skeleton tall"></div>');
-  scrollTo(0, 0);
-  return draw(true);
+  peeking = true;
+  const kept = view.render(...params);
+  peeking = false;
+  let html;
+  try { html = await kept; } catch { html = '<div class="skeleton"></div><div class="skeleton tall"></div>'; }
+  if (turn !== drawing) return;
+  paint(html);
+  window.scrollTo(0, 0);
+  await draw(true);
 }
 
-// Load the main lists in the background so the first visit is instant too
-async function warm() {
-  for (const id of role === 'staff' ? ['isps', 'packages', 'routers', 'sessions'] : ['active', 'routers', 'packages', 'clients', 'vouchers', 'customers']) {
-    if (!token || cache.has(`${id}/`)) continue;
-    try { cache.set(`${id}/`, await views[id].render()); } catch { return; }
-  }
+// Fetch the main lists together in the background, so the first visit is instant too
+function warm() {
+  const paths = role === 'staff' ? ['/overview', '/isps', '/plans', '/routers', '/sessions']
+    : ['/overview', '/sessions', '/routers', '/packages', '/clients', '/vouchers', '/customers'];
+  for (const path of paths) if (!answers.has(path)) call(path).catch(() => {});
 }
 
 function filter(input) {
@@ -145,7 +230,6 @@ function filter(input) {
 
 // After a change: redraw, and refresh the ISP's own details if asked
 async function reload(refreshMe = false) {
-  cache.clear();
   if (refreshMe && role === 'isp') { me = await call('/me'); whoami(); }
   await draw();
 }
@@ -177,8 +261,10 @@ app.addEventListener('change', async (e) => {
 });
 app.addEventListener('input', (e) => {
   if (e.target.classList.contains('search')) return filter(e.target);
-  const form = e.target.closest('[data-input]');
-  if (form) { form.dataset.dirty = '1'; current.inputs[form.dataset.input](); }
+  const form = e.target.closest('#view [data-form]');
+  if (!form) return;
+  form.dataset.dirty = '1';
+  if (form.dataset.input) current.inputs[form.dataset.input]();
 });
 app.addEventListener('submit', async (e) => {
   const form = e.target.closest('[data-form]');
@@ -189,20 +275,26 @@ app.addEventListener('submit', async (e) => {
 window.addEventListener('hashchange', () => { if (token && $('#view')) go(); });
 
 async function start() {
-  try {
-    me = role === 'isp' ? await call('/me') : null;
-  } catch (err) {
-    return token ? logout() : undefined;
+  loadAnswers();
+  if (role === 'isp') {
+    // the kept details let the dashboard appear before the server answers
+    me = answers.get('/me');
+    const fresh = call('/me').then((m) => { me = m; if ($('#who')) whoami(); });
+    if (me) fresh.catch(() => {});
+    else {
+      try { await fresh; } catch (err) { return token ? logout() : undefined; }
+    }
   }
+  document.title = role === 'staff' ? 'Admin · NUTTERX' : `${me.name} · Dashboard`;
   views = role === 'staff' ? staffViews(call, reload) : ispViews(call, () => me, reload, repaint);
   shell();
-  await go();
+  const first = go();
   warm();
+  await first;
   clearInterval(timer);
   timer = setInterval(() => {
-    const typing = document.activeElement?.matches('input:not([type=checkbox]),select,textarea');
-    if (current?.live && !typing && !$('.overlay') && !$('#view [data-dirty]') && !document.hidden) draw(true);
-  }, 5000);
+    if (current?.live && !editing() && !$('.overlay') && !document.hidden) draw(true);
+  }, 8000);
 }
 
 token ? start() : showLogin();

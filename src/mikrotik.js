@@ -1,6 +1,6 @@
 // Builds the RouterOS text sent to MikroTik routers.
 // No "?" is used in anything pasted into the terminal, because RouterOS treats it as "help".
-const { publicUrl, hub } = require('./config');
+const { publicUrl, hub, pollSeconds } = require('./config');
 
 const host = new URL(publicUrl).hostname;
 const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
@@ -24,7 +24,7 @@ function setupScript(router) {
     :if (($r->"status") = "finished") do={ :local run [:parse ($r->"data")]; $run }
   } on-error={}
 }
-/system scheduler add name=nutterx-poll interval=5s on-event="/system script run nutterx-poll"
+/system scheduler add name=nutterx-poll interval=${pollSeconds}s on-event="/system script run nutterx-poll"
 :log info "NUTTERX router linked"
 :put "NUTTERX linked. Go back to the billing system to choose your ports."
 `;
@@ -45,6 +45,7 @@ const reportScript = (router) => `:do {
 :do { :foreach m in=[/interface list member find where list="WAN"] do={ :set d ($d . "W|" . [/interface list member get $m interface] . "\\n") } } on-error={}
 :foreach a in=[/ppp active find] do={ :set d ($d . "A|" . [/ppp active get $a name] . "\\n") }
 :foreach a in=[/ip address find] do={ :set d ($d . "L|" . [/ip address get $a address] . "|" . [/ip address get $a interface] . "\\n") }
+:do { :set d ($d . "S|" . [:len [/ip firewall raw find comment="nutterx-noshare"]] . "|" . [:len [/ip firewall mangle find comment="nutterx-noshare"]] . "\\n") } on-error={}
 :set d ($d . "I|" . [/system resource get version] . "|" . [/system resource get board-name] . "|" . [/system resource get uptime] . "|" . [/system resource get cpu-load] . "\\n")
 /tool fetch url="${publicUrl}/api/router/report/${router.token}" http-method=post http-data=$d output=none
 } on-error={}
@@ -63,9 +64,24 @@ const usageScript = (router) => `:do {
 } on-error={}
 `;
 
-// Stopping hotspot sharing: replies reach the phone with TTL 1, so it cannot pass them on
-const sharingLines = (router) => `/ip firewall mangle remove [find comment="nutterx-noshare"]${router.allowSharing || !router.ports.some((p) => p.hotspot) ? '' : `
-/ip firewall mangle add chain=postrouting out-interface=nx-hotspot action=change-ttl new-ttl=set:1 passthrough=no comment="nutterx-noshare"`}`;
+// Stopping hotspot sharing, two ways, because some phones get around one of them:
+//  1. replies reach a device with TTL 1, so it cannot pass them on
+//  2. traffic a phone has passed on arrives with TTL 63 (or 127 from a PC) and is dropped
+// FastTrack would skip both rules, so it is switched off and open connections are restarted.
+const SHARING_REV = 2; // raise when the rules change, so linked routers get them again
+const noShare = `comment="nutterx-noshare"`;
+const sharingLines = (router) => {
+  const clear = `/ip firewall mangle remove [find ${noShare}]
+:do { /ip firewall raw remove [find ${noShare}] } on-error={}`;
+  if (router.allowSharing !== false || !router.ports.some((p) => p.hotspot)) return clear;
+  const drop = (ttl) => `:do { /ip firewall raw add chain=prerouting in-interface=nx-hotspot ttl=equal:${ttl} action=drop ${noShare} } on-error={}`;
+  return `${clear}
+:do { ${NO_FASTTRACK} } on-error={}
+${drop(63)}
+${drop(127)}
+/ip firewall mangle add chain=postrouting out-interface=nx-hotspot action=change-ttl new-ttl=set:1 passthrough=no ${noShare}
+:do { /ip firewall connection remove [find src-address~"^10.5.50."] } on-error={}`;
+};
 
 const sharingScript = (router, command) => wrap(router, command, sharingLines(router));
 
@@ -256,4 +272,4 @@ function commandScript(router, command, session) {
   return wrap(router, command, body);
 }
 
-module.exports = { installCommand, setupScript, loginPage, commandScript, applyScript, applyCommand, reportScript, usageScript, sharingScript, tunnelScript, pppScript, tunnelIp, winboxAddress, PORT_NAME };
+module.exports = { installCommand, setupScript, loginPage, commandScript, applyScript, applyCommand, reportScript, usageScript, sharingScript, SHARING_REV, tunnelScript, pppScript, tunnelIp, winboxAddress, PORT_NAME };

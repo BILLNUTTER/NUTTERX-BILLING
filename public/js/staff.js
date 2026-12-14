@@ -1,6 +1,6 @@
 // NUTTERX admin dashboard views
 const ADMIN_HELP = `<h2>How to</h2>
-<details><summary>Add an ISP</summary><p>ISPs → <b>New ISP</b>. Give them the username and password. They sign in at <code>/isp</code>.</p></details>
+<details><summary>Add an ISP</summary><p>ISPs → <b>New ISP</b>. Give them the username, password and their sign-in link from this page.</p></details>
 <details><summary>Set your prices</summary><p>Packages → New package: monthly fee, percent of hotspot sales and fee per PPPoE client. Assign one to each ISP.</p></details>
 <details><summary>Record a payment</summary><p>ISPs → <b>Billing</b> → enter the amount received.</p></details>
 <details><summary>Help an ISP</summary><p>ISPs → <b>Open dashboard</b>. What you do there is not shown in the ISP's activity log.</p></details>
@@ -37,8 +37,8 @@ const staffViews = (call, reload) => {
       group: 'Manage', title: 'ISPs', icon: 'building',
       async render() {
         ({ isps, plans: planOptions } = await call('/isps'));
-        return panel('ISP accounts', table(['Business', 'Username', 'Billing package', 'Balance', 'Routers', 'Online', 'Status', ''], isps.map((i) => [
-          `<b>${esc(i.name)}</b>`, esc(i.username), esc(i.planName || '-'), esc(money(i.balance, i.currency)), i.routers, i.online,
+        return panel('ISP accounts', table(['Business', 'Username', 'Sign-in link', 'Billing package', 'Balance', 'Routers', 'Online', 'Status', ''], isps.map((i) => [
+          `<b>${esc(i.name)}</b>`, esc(i.username), `<a href="${esc(i.link)}">${esc(i.link.replace(/^https?:\/\//, ''))}</a> ${actionButton('Copy', 'copy', { text: i.link })}`, esc(i.planName || '-'), esc(money(i.balance, i.currency)), i.routers, i.online,
           i.active ? badge('active', 'on') : badge('suspended', 'off'),
           actionButton('Open dashboard', 'open', { id: i._id }) + actionButton('Billing', 'billing', { id: i._id }) + actionButton('Edit', 'edit', { id: i._id })
             + actionButton(i.active ? 'Suspend' : 'Activate', 'toggle', { id: i._id }) + actionButton('Delete', 'remove', { id: i._id }, true),
@@ -64,10 +64,12 @@ const staffViews = (call, reload) => {
             { name: 'note', label: 'Note (receipt number, method)', maxlength: 100, wide: true },
           ], 'Record payment', async (body) => { await call(`/isps/${id}/payments`, { method: 'POST', body }); toast('Payment recorded'); reload(); });
         },
+        async copy({ text }) { await copy(text); toast('Copied'); },
         async open({ id }) {
           const { token } = await call(`/isps/${id}/login`, { method: 'POST' });
-          sessionStorage.setItem('nx-isp-token', token);
-          location.assign('/isp');
+          const { username } = find(id);
+          sessionStorage.setItem(`nx-isp-${username}-token`, token);
+          location.assign(`/${username}`);
         },
         toggle: ({ id }) => patch(id, { active: !find(id).active }, 'Status changed'),
         async remove({ id }) {
@@ -124,6 +126,7 @@ const staffViews = (call, reload) => {
           + panel('Changing settings', '<p>Settings live in the <code>.env</code> file on the server. Edit it, then restart with <code>npm start</code>.</p><p class="muted">Payment and SMS settings will appear here when those features are added.</p>');
       },
     },
+    news: { group: 'System', title: 'What’s new', icon: 'star', async render() { return releaseNotes('admin'); } },
     help: { group: 'System', title: 'Help', icon: 'help', async render() { return ADMIN_HELP; } },
   };
 };
