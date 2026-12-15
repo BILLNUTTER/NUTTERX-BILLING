@@ -30,7 +30,7 @@ router.param('key', async (req, res, next, key) => {
 async function offer({ nas, isp }, device) {
   const mac = String(device || '').toUpperCase();
   const [current, packages] = await Promise.all([
-    MAC.test(mac) ? Session.findOne({ router: nas._id, mac, status: { $in: OPEN } }) : null,
+    MAC.test(mac) ? Session.findOne({ router: nas._id, mac, status: { $in: OPEN }, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }) : null,
     Package.find({ isp: isp._id, active: true, type: { $ne: 'pppoe' } }).sort('price'),
   ]);
   const { welcome, color, theme, title, showSteps, steps, showVoucher } = isp.portal;
@@ -45,7 +45,7 @@ async function offer({ nas, isp }, device) {
 }
 
 router.get('/:key', async (req, res) => {
-  await sweep();
+  sweep().catch(() => {});
   res.json(await offer(req.found, req.query.mac));
 });
 
@@ -141,6 +141,6 @@ module.exports = router;
 module.exports.pageData = async (key, mac) => {
   const found = await load(key);
   if (!found) return null;
-  await sweep();
+  sweep().catch(() => {}); // cleanup runs alongside, the page does not wait for it
   return offer(found, mac);
 };

@@ -151,6 +151,7 @@ function follow(s, leaveAfter = 0) {
     if ($('#again')) $('#again').onclick = (e) => start(e.target, 'reconnect', {});
     const tick = () => {
       const secs = Math.max(0, Math.round((end - Date.now()) / 1000));
+      if (!$('#left')) return clearInterval(ticker); // the screen has changed
       $('#left').textContent = clock(secs);
       if (!secs) home('Your time is over. Choose a package to continue.');
     };
@@ -178,7 +179,9 @@ if (preview) {
   info = window.OFFER;
   paint();
   const { session } = info;
-  if (!session) home();
+  // a connection whose time is over is not a connection: show the packages
+  const over = session && session.status === 'active' && new Date(session.expiresAt) <= new Date(session.now);
+  if (!session || over) home();
   else if (session.status === 'active' && device) resume(session);
   else follow(session);
 }
@@ -195,3 +198,7 @@ function resume(session) {
   follow(session, 9000); // the router needs a few seconds, then the phone moves on
   post('reconnect', {}).catch((err) => { clearTimeout(leave); home(err.message); });
 }
+
+// Whatever goes wrong, the screen is never left empty
+setTimeout(() => { if (!preview && info && !box.children.length) home(); }, 4000);
+addEventListener('error', () => { if (!preview && info && !box.children.length) home(); });

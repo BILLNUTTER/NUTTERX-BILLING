@@ -83,3 +83,6 @@ body.pt{min-height:100vh;min-height:100dvh;margin:0;display:flex;flex-direction:
 .pickbar{display:none}
 @media (max-width:1060px){.designer{grid-template-columns:1fr}.preview{position:static}
   .pickbar{display:flex;gap:8px;position:sticky;bottom:8px;margin-top:12px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px;box-shadow:0 6px 24px #0003}.pickbar button{flex:1}}
+
+/* circles: name above, price below, with air between */
+.circles .pkg{gap:.55em}.circles .pkg>span:first-child{margin-bottom:.15em}
