@@ -28,36 +28,43 @@ const ispViews = (call, me, reload, repaint) => {
     ${actionButton('Copy link', 'copy', { text: me().link })}</div>`;
   const copyLink = async ({ text }) => { await copy(text); toast('Copied'); };
   const userLink = (kind, id, text) => `<a href="#/user/${kind}/${id}">${esc(text)}</a>`;
-  // Add time to a package, or pick the exact new expiry
-  function extendForm(title, current, path) {
+  // Edit a user: package and expiry. Adding time is a quick way to set the expiry.
+  let hotspotPackages = [];
+  function editForm({ title, path, method = 'PUT', ends, packages: list, current, extra = [] }) {
     const local = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    const from = () => Math.max(Date.now(), new Date(current || 0).getTime());
+    const from = () => Math.max(Date.now(), new Date(ends || 0).getTime());
     modal(title, [
-      { name: 'add', label: 'Add time', value: '60', wide: true, options: [['60', '1 hour'], ['180', '3 hours'], ['360', '6 hours'], ['1440', '1 day'], ['4320', '3 days'], ['10080', '1 week'], ['43200', '30 days'], ['', 'Pick the date myself']] },
-      { name: 'expiresAt', label: 'New expiry', type: 'datetime-local', value: local(from() + 3600000), required: true, wide: true },
-    ], 'Save new expiry', async (body) => {
-      await call(path, { method: 'POST', body: { expiresAt: new Date(body.expiresAt).toISOString() } });
-      toast('Package extended');
+      ...extra,
+      ...(list ? [{ name: 'package', label: 'Package', value: current, wide: true, options: list.map((p) => [p.id, p.name]) }] : []),
+      { name: 'add', label: 'Add time', value: '', wide: true, options: [['', 'No change'], ['60', '1 hour'], ['180', '3 hours'], ['360', '6 hours'], ['1440', '1 day'], ['4320', '3 days'], ['10080', '1 week'], ['43200', '30 days']] },
+      { name: 'expiresAt', label: 'Expires', type: 'datetime-local', value: ends ? local(new Date(ends).getTime()) : '', wide: true, hint: 'Pick the date yourself, or add time above' },
+    ], 'Save changes', async (body) => {
+      const { add, ...rest } = body;
+      await call(path, { method, body: { ...rest, expiresAt: rest.expiresAt ? new Date(rest.expiresAt).toISOString() : '' } });
+      toast('Saved');
       reload();
     }, (form) => {
       form.elements.add.addEventListener('change', () => {
         if (form.elements.add.value) form.elements.expiresAt.value = local(from() + form.elements.add.value * 60000);
       });
-      form.elements.expiresAt.addEventListener('input', () => { form.elements.add.value = ''; });
     });
   }
+  const editSession = ({ id, ends, pkg }) => editForm({ title: 'Edit user', path: `/sessions/${id}`, ends, packages: hotspotPackages, current: pkg });
+  const suspendUser = async ({ mac, on }) => {
+    await call('/customers/block', { method: 'POST', body: { mac, block: on === 'true' } });
+    toast(on === 'true' ? 'User suspended' : 'User resumed');
+    reload();
+  };
   const removeUser = async ({ mac }) => {
     if (!(await ask('Delete this user? They are disconnected and their history is removed.', 'Delete user', true))) return;
     await call('/customers/delete', { method: 'POST', body: { mac } });
     toast('User deleted');
     if (location.hash.startsWith('#/user/')) location.hash = '#/active'; else reload();
   };
-  const extendButton = (id, ends) => actionButton('Extend', 'extend', { id, ends: ends || '' });
-  const extendSession = ({ id, ends }) => extendForm('Extend package', ends, `/sessions/${id}/extend`);
   const sessionRows = (sessions) => sessions.map((s) => [
     userLink('hotspot', s._id, s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
-    (s.status === 'failed' ? '' : extendButton(s._id, s.expiresAt))
-      + (['active', 'pending'].includes(s.status) ? actionButton('Disconnect', 'kick', { id: s._id }, true) : '')
+    actionButton('Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' })
+      + actionButton(s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked })
       + actionButton('Delete', 'removeUser', { mac: s.mac }, true),
   ]);
   const sessionHead = ['Device', 'IP', 'Package', 'Router', 'Status', 'Started', 'Ends', ''];
@@ -163,13 +170,22 @@ const ispViews = (call, me, reload, repaint) => {
       ...(c ? [] : [{ name: 'username', label: 'PPPoE username', required: true, autocomplete: 'off' }]),
       { name: 'password', label: 'PPPoE password', value: c?.password, required: true, autocomplete: 'off' },
       { name: 'package', label: 'Package', value: c?.package, options: plans.map((p) => [p.id, `${p.name} (${money(p.price, me().currency)})`]) },
-      ...(c ? [{ name: 'expiresAt', label: 'Expires', type: 'datetime-local', value: local(c.expiresAt) }]
+      ...(c ? [{ name: 'add', label: 'Add time', value: '', options: [['', 'No change'], ['1440', '1 day'], ['10080', '1 week'], ['43200', '30 days'], ['86400', '60 days']] },
+          { name: 'expiresAt', label: 'Expires', type: 'datetime-local', value: local(c.expiresAt) }]
         : [{ name: 'router', label: 'Router', options: routers.map((r) => [r.id, r.name]) }]),
     ], 'Save client', async (body) => {
+      delete body.add;
       if (body.expiresAt) body.expiresAt = new Date(body.expiresAt).toISOString();
       await call(c ? `/clients/${c._id}` : '/clients', { method: c ? 'PUT' : 'POST', body });
       toast('Client saved');
       reload();
+    }, (form) => {
+      form.elements.add?.addEventListener('change', () => {
+        if (!form.elements.add.value) return;
+        const base = Math.max(Date.now(), new Date(c.expiresAt || 0).getTime());
+        const ms = base + form.elements.add.value * 60000;
+        form.elements.expiresAt.value = new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      });
     });
   }
 
@@ -178,6 +194,7 @@ const ispViews = (call, me, reload, repaint) => {
       group: 'Main', title: 'Overview', icon: 'home', live: true,
       async render() {
         const { stats, chart: days, recent } = await call('/overview');
+        if (!hotspotPackages.length) call('/sessions').then((d) => { hotspotPackages = d.packages || []; }).catch(() => {});
         const steps = [
           [stats.routers > 0, 'Add a MikroTik router', '#/routers'], [stats.online > 0, 'Get the router online', '#/routers'],
           [stats.packages > 0, 'Have a package on the portal', '#/packages'], [stats.total > 0, 'Connect your first device', '#/help'],
@@ -188,17 +205,18 @@ const ispViews = (call, me, reload, repaint) => {
           ${panel('Setup checklist', steps.map(([done, text, link]) => `<div class="check">${done ? badge('done', 'on') : badge('to do', 'warn')}<a href="${link}">${text}</a></div>`).join(''))}</div>
           ${panel('Latest connections', table(sessionHead, sessionRows(recent), 'Nobody has connected yet.'))}`;
       },
-      actions: { kick, removeUser, extend: extendSession, copy: copyLink },
+      actions: { kick, removeUser, edit: editSession, suspend: suspendUser, copy: copyLink },
     },
     active: {
       group: 'Network', title: 'Users', icon: 'wifi', live: true,
       async render() {
-        const { sessions } = await call('/sessions');
+        const { sessions, packages: list } = await call('/sessions');
+        hotspotPackages = list || [];
         const online = sessions.filter((s) => ['active', 'pending'].includes(s.status));
         return panel(`Online now (${online.length})`, table(sessionHead, sessionRows(online), 'Nobody is online.'))
           + panel('History', table(sessionHead, sessionRows(sessions.filter((s) => !online.includes(s))), 'No past connections.'), searchBox);
       },
-      actions: { kick, removeUser, extend: extendSession },
+      actions: { kick, removeUser, edit: editSession, suspend: suspendUser },
     },
     routers: {
       group: 'Network', title: 'Routers', icon: 'router', live: true,
@@ -247,15 +265,16 @@ const ispViews = (call, me, reload, repaint) => {
     },
     user: {
       hidden: true, parent: 'active', title: 'User profile', live: true,
-      actions: { removeUser, extend: ({ id, kind, ends }) => extendForm('Extend package', ends, `/${kind === 'pppoe' ? 'clients' : 'sessions'}/${id}/extend`) },
+      actions: { removeUser, suspend: suspendUser, edit: ({ id, kind, ends, pkg }) => (kind === 'pppoe' ? clientForm(clientData?.clients.find((c) => c._id === id)) : editSession({ id, ends, pkg })) },
       async render(kind, id) {
         const { user: u, live, totals, days: rows, history } = await call(`/profile-of/${kind}/${id}`);
         const facts = [['Package', u.packageName || '-'], ['Router', u.router], ...(u.kind === 'hotspot' ? [['IP', u.ip]] : [['PPPoE username', u.username]]),
           ['Started', when(u.startedAt)], ['Ends', when(u.expiresAt)]];
         return `<div class="head"><h2><a href="#/${u.kind === 'hotspot' ? 'active' : 'clients'}">← Back</a> / ${esc(u.title)}
             ${u.online ? badge('online', 'on') : badge('offline')} ${statusBadge(u.status)}</h2>
-            <span><button data-do="extend" data-id="${u.id}" data-kind="${u.kind}" data-ends="${esc(u.expiresAt || '')}">Extend package</button>
-            ${u.kind === 'hotspot' ? ` <button class="ghost danger" data-do="removeUser" data-mac="${esc(u.macs.join(','))}">Delete user</button>` : ''}</span></div>
+            ${u.kind === 'hotspot' ? `<span><button data-do="edit" data-id="${u.id}" data-kind="hotspot" data-ends="${esc(u.expiresAt || '')}" data-pkg="${esc(u.packageId || '')}">Edit</button>
+            <button class="ghost" data-do="suspend" data-mac="${esc(u.macs.join(','))}" data-on="${!u.blocked}">${u.blocked ? 'Resume' : 'Suspend'}</button>
+            <button class="ghost danger" data-do="removeUser" data-mac="${esc(u.macs.join(','))}">Delete</button></span>` : ''}</div>
           <div class="stats">${stat('Downloaded', bytes(totals.down))}${stat('Uploaded', bytes(totals.up))}${stat('Time online', hours(totals.seconds))}</div>
           ${panel('Live usage', liveGraph(live))}
           ${panel('Details', table(['', ''], facts.map(([k, v]) => [esc(k), esc(v)]), ''))}
@@ -275,7 +294,7 @@ const ispViews = (call, me, reload, repaint) => {
         return panel('Home clients (PPPoE)', table(['Customer', 'Username', 'Package', 'Router', 'Account', 'Connection', 'Expires', ''], data.clients.map((c) => [
           `<b>${userLink('pppoe', c._id, c.name)}</b><br><span class="muted">${esc([c.phone, c.location].filter(Boolean).join(' · '))}</span>`,
           esc(c.username), esc(c.packageName), esc(c.routerName), state(c), link(c), when(c.expiresAt),
-          actionButton('Renew', 'renew', { id: c._id }) + extendButton(c._id, c.expiresAt) + actionButton('Edit', 'edit', { id: c._id })
+          actionButton('Edit', 'edit', { id: c._id })
             + actionButton(c.suspended ? 'Resume' : 'Suspend', 'suspend', { id: c._id, value: !c.suspended })
             + actionButton('Delete', 'remove', { id: c._id }, true),
         ]), 'No home clients yet.'), `<span>${searchBox}</span><button data-do="add">New client</button>`)
@@ -284,7 +303,6 @@ const ispViews = (call, me, reload, repaint) => {
       actions: {
         add: () => clientForm(),
         edit: ({ id }) => clientForm(clientData.clients.find((c) => c._id === id)),
-        extend: ({ id, ends }) => extendForm('Extend package', ends, `/clients/${id}/extend`),
         async renew({ id }) {
           const c = clientData.clients.find((x) => x._id === id);
           if (!(await ask(`Renew ${c.name} for one more period of ${c.packageName}?`, 'Renew'))) return;
@@ -361,7 +379,7 @@ const ispViews = (call, me, reload, repaint) => {
         return panel('Customers', table(['Device', 'IP', 'Visits', 'Last package', 'First seen', 'Last seen', 'Status', ''], customers.map((c) => [
           `${esc(c.mac)}${c.macs.length > 1 ? ` <span class="muted">+${c.macs.length - 1}</span>` : ''}`, esc(c.ip || '-'), c.visits, esc(c.lastPackage || '-'), when(c.firstSeen), when(c.lastSeen),
           c.blocked ? badge('blocked', 'off') : c.online ? badge('online', 'on') : badge('offline'),
-          (c.blocked ? actionButton('Unblock', 'unblock', { mac: c.macs.join(',') }) : actionButton('Block', 'block', { mac: c.macs.join(',') }, true))
+          (c.blocked ? actionButton('Resume', 'unblock', { mac: c.macs.join(',') }) : actionButton('Suspend', 'block', { mac: c.macs.join(',') }, true))
             + (c.visits ? actionButton('Delete', 'removeUser', { mac: c.macs.join(',') }, true) : ''),
         ]), 'No customers yet.'), `<span>${searchBox}</span><button class="ghost" data-do="blockMac">Block a device</button>`);
       },

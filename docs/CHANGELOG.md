@@ -6,6 +6,9 @@
 - Customers with an active package are reconnected automatically
 - Packages three a row with more space between them; speeds are no longer shown to hotspot users
 - ISP: extend a package or set a new expiry (hotspot and PPPoE); delete users; delete used and expired vouchers
+- Every user (hotspot and PPPoE) has three options: Edit, Suspend, Delete. Edit changes package and expiry; resuming gives back the time left
+- What's new for ISPs shows short headlines only; details stay in the admin view
+- The portal template moved to public/portal-shell.html and is loaded only when needed, so it is always bundled on Vercel
 - Admin: Clients section, delete hotspot customers and PPPoE clients
 - Faster sign-in; pages are cached at the host's edge
 - NUTTERX support contacts on the website, sign-in pages and ISP dashboard

@@ -44,12 +44,12 @@ const routerView = (r) => ({
   remote: { available: hub.enabled, on: !!r.remote, ready: !!(r.remote && r.wgKey), address: r.remote && hub.enabled ? winboxAddress(r) : null },
   command: installCommand(r), portalPath: `/portal.html?r=${r.portalKey}`,
 });
-const sessionList = async (filter, limit = 200) => {
+const sessionList = async (filter, limit = 200, blocked = []) => {
   const [sessions, routers] = await Promise.all([
     Session.find(filter).sort('-createdAt').limit(limit).select('-password').lean(), Router.find({ isp: filter.isp }),
   ]);
   const names = new Map(routers.map((r) => [String(r._id), r.name]));
-  return sessions.map((s) => ({ ...s, routerName: names.get(String(s.router)) || '-' }));
+  return sessions.map((s) => ({ ...s, routerName: names.get(String(s.router)) || '-', blocked: blocked.includes(s.mac) }));
 };
 
 router.get('/me', (req, res) => res.json(meView(req.isp, req.asAdmin)));
@@ -59,7 +59,7 @@ router.get('/overview', async (req, res) => {
   const [routers, packages, active, total, vouchers, chart, recent, devices] = await Promise.all([
     Router.find(mine(req)), Package.countDocuments(mine(req, { active: true })),
     Session.countDocuments(mine(req, { status: 'active' })), Session.countDocuments(mine(req, { status: { $ne: 'failed' } })),
-    Voucher.countDocuments(mine(req, { status: 'unused' })), weekChart(mine(req)), sessionList(mine(req), 100),
+    Voucher.countDocuments(mine(req, { status: 'unused' })), weekChart(mine(req)), sessionList(mine(req), 100, req.isp.blockedMacs),
     Session.find(mine(req)).select('mac ip router createdAt').sort('-createdAt').lean(),
   ]);
   const clients = await Client.countDocuments(mine(req));
@@ -350,7 +350,7 @@ router.delete('/clients/:id', async (req, res) => {
 // One row per client: its current or newest connection
 router.get('/sessions', async (req, res) => {
   await sweep();
-  res.json({ sessions: onePerClient(await sessionList(mine(req), 1000)) });
+  res.json({ sessions: onePerClient(await sessionList(mine(req), 1000, req.isp.blockedMacs)), packages: (await Package.find(mine(req, { type: { $ne: 'pppoe' } })).sort('price').lean()).map((p) => ({ id: p._id, name: p.name })) });
 });
 
 router.post('/sessions/:id/disconnect', async (req, res) => {
@@ -358,6 +358,27 @@ router.post('/sessions/:id/disconnect', async (req, res) => {
   if (!s) return res.status(404).json({ error: 'That user is not connected' });
   await disconnect(s);
   log(req.isp._id, req.actor, `Disconnected ${s.mac}`);
+  res.json({ ok: true });
+});
+
+// Edit a hotspot user: change the package and/or the expiry
+router.put('/sessions/:id', async (req, res) => {
+  const s = await Session.findOne(mine(req, { _id: req.params.id }));
+  if (!s) return res.status(404).json({ error: 'User not found' });
+  const date = req.body.expiresAt ? readExpiry(req.body.expiresAt) : null;
+  if (req.body.expiresAt && !date) return res.status(400).json({ error: 'Choose a date and time in the future (up to two years)' });
+  if (await Session.exists(mine(req, { mac: s.mac, status: { $in: OPEN }, _id: { $ne: s._id } }))) {
+    return res.status(409).json({ error: 'This device has a newer package. Edit that one instead.' });
+  }
+  if (req.body.package && String(req.body.package) !== String(s.package)) {
+    const pkg = await Package.findOne(mine(req, { _id: req.body.package, type: { $ne: 'pppoe' } }));
+    if (!pkg) return res.status(400).json({ error: 'Choose a hotspot package' });
+    Object.assign(s, { package: pkg._id, packageName: pkg.name, downMbps: pkg.downMbps, upMbps: pkg.upMbps, devices: pkg.devices || 1 });
+    await s.save();
+    if (!date && s.status === 'active') await extend(s, s.expiresAt); // new speed reaches the router
+  }
+  if (date) await extend(s, date);
+  log(req.isp._id, req.actor, `Edited ${s.mac}: ${s.packageName}${date ? `, ends ${date.toLocaleString('en-GB')}` : ''}`);
   res.json({ ok: true });
 });
 
@@ -417,6 +438,13 @@ router.post('/customers/block', async (req, res) => {
   req.isp.blockedMacs = block ? [...new Set([...req.isp.blockedMacs, ...macs])] : req.isp.blockedMacs.filter((m) => !macs.includes(m));
   await req.isp.save();
   if (block) for (const s of await Session.find(mine(req, { mac: { $in: macs }, status: { $in: OPEN } }))) await disconnect(s);
+  // resuming gives back the time that was left
+  else {
+    for (const mac of macs) {
+      const last = await Session.findOne(mine(req, { mac })).sort('-createdAt');
+      if (last && last.status === 'disconnected' && last.expiresAt > new Date()) await extend(last, last.expiresAt);
+    }
+  }
   log(req.isp._id, req.actor, `${block ? 'Blocked' : 'Unblocked'} device ${macs.join(', ')}`);
   res.json({ ok: true });
 });
@@ -448,6 +476,7 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
   res.json({
     user: {
       title: hotspot ? item.mac : item.name, kind: req.params.kind, id: item.id, macs: hotspot ? macs : [],
+      packageId: String(item.package || ''), blocked: hotspot && macs.some((m) => req.isp.blockedMacs.includes(m)),
       packageName: hotspot ? item.packageName : pkg?.name, router: nas?.name || '-', ip: item.ip, username: item.username,
       status: hotspot ? item.status : item.suspended ? 'suspended' : item.expiresAt > new Date() ? 'active' : 'expired',
       online: hotspot ? item.status === 'active' : !!nas && isOnline(nas) && nas.pppOnline.includes(item.username),

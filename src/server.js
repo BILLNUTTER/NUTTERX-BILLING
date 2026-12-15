@@ -5,7 +5,6 @@ const compression = require('compression');
 const mongoose = require('mongoose');
 const config = require('./config');
 const { sweep } = require('./sessions');
-const portalPage = require('./portal-page');
 const { seedAll, migrateRouters } = require('./lib');
 const { Isp } = require('./models');
 const { ispLink, subdomain, NAME, RESERVED } = require('./links');
@@ -49,8 +48,9 @@ app.get('/api/public/isp/:slug', async (req, res) => {
 app.get('/portal.html', async (req, res) => {
   res.set('Cache-Control', 'no-store').type('html');
   const { r, mac, preview } = req.query;
-  if (preview !== undefined || !r) return res.send(portalPage());
   try {
+    const portalPage = require('./portal-page'); // loaded on first use, so a problem here cannot stop other pages
+    if (preview !== undefined || !r) return res.send(portalPage());
     await connect();
     const offer = await require('./routes/portal').pageData(r, mac);
     res.send(portalPage(offer || { error: 'This WiFi portal is not available' }));
