@@ -199,11 +199,12 @@ ${ack(1)}
 function loginPage(router) {
   // $(...) values are filled in by the router itself
   const url = `${publicUrl}/portal.html?r=${router.portalKey}&mac=$(mac-esc)&ip=$(ip)`;
+  // blank page that moves to the portal at once; the link is only for browsers without scripts
   return `<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="0; url=${url}"><title>NUTTERX WiFi</title></head>
-<body style="font-family:sans-serif;text-align:center;padding:40px">
-<p><a href="${url}">Continue to NUTTERX WiFi</a></p></body></html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WiFi</title>
+<script>location.replace("${url}")</script>
+<noscript><meta http-equiv="refresh" content="0; url=${url}"></noscript></head>
+<body><noscript><p><a href="${url}">Open the WiFi page</a></p></noscript></body></html>
 `;
 }
 

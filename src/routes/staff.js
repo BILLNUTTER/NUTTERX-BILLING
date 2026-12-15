@@ -8,7 +8,7 @@ const { Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Paym
 const { sign, requireRole, safeEqual, loginLimit } = require('../auth');
 const { isOnline, disconnect, OPEN } = require('../sessions');
 const { statement } = require('../billing');
-const { log, seedIsp, weekChart, onePerClient } = require('../lib');
+const { log, seedIsp, weekChart, onePerClient, clientIds } = require('../lib');
 const { ispLink, NEW_NAME, RESERVED } = require('../links');
 
 router.post('/login', loginLimit, (req, res) => {
@@ -204,6 +204,56 @@ router.post('/sessions/:id/disconnect', async (req, res) => {
   if (!s) return res.status(404).json({ error: 'That user is not connected' });
   await disconnect(s);
   log(s.isp, 'admin', `Disconnected ${s.mac}`);
+  res.json({ ok: true });
+});
+
+/* Every ISP's customers: home (PPPoE) accounts and hotspot devices */
+router.get('/clients', async (req, res) => {
+  const [isps, clients, sessions] = await Promise.all([
+    ispList(), Client.find().sort('-createdAt').limit(1000).lean(),
+    Session.find({ status: { $ne: 'failed' } }).sort('-createdAt').limit(3000).select('isp mac ip router createdAt status packageName').lean(),
+  ]);
+  const hotspot = isps.flatMap((isp) => {
+    const own = sessions.filter((s) => String(s.isp) === String(isp._id));
+    const id = clientIds(own);
+    const map = new Map();
+    for (const s of own) { // newest first
+      const c = map.get(id(s.mac)) || { isp: isp._id, mac: s.mac, ip: s.ip, macs: new Set(), visits: 0, lastSeen: s.createdAt, lastPackage: s.packageName, online: false };
+      c.macs.add(s.mac);
+      c.visits += 1;
+      c.online = c.online || s.status === 'active';
+      map.set(id(s.mac), c);
+    }
+    return [...map.values()].map((c) => ({ ...c, macs: [...c.macs] }));
+  });
+  res.json({
+    pppoe: withIsp(clients.map((c) => ({ id: c._id, isp: c.isp, name: c.name, username: c.username, phone: c.phone, expiresAt: c.expiresAt, suspended: c.suspended })), isps),
+    hotspot: withIsp(hotspot.sort((a, b) => b.lastSeen - a.lastSeen), isps),
+  });
+});
+
+router.delete('/clients/:id', async (req, res) => {
+  const client = await Client.findById(req.params.id);
+  if (!client) return res.status(404).json({ error: 'Client not found' });
+  await Command.deleteMany({ client: client._id });
+  await Command.create({ router: client.router, type: 'ppp-remove', username: client.username });
+  await client.deleteOne();
+  log(client.isp, 'admin', `Deleted PPPoE client ${client.name}`);
+  res.json({ ok: true });
+});
+
+// A hotspot customer: taken off the router, then their history is removed
+router.post('/customers/delete', async (req, res) => {
+  const isp = await Isp.findById(req.body.isp);
+  const macs = String(req.body.mac || '').toUpperCase().split(',').filter((m) => /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(m)).slice(0, 50);
+  if (!isp || !macs.length) return res.status(404).json({ error: 'Customer not found' });
+  const sessions = await Session.find({ isp: isp._id, mac: { $in: macs } });
+  const removals = new Map(sessions.filter((s) => OPEN.includes(s.status)).map((s) => [`${s.router}|${s.username}`, s]));
+  await Command.deleteMany({ session: { $in: sessions.map((s) => s._id) } });
+  for (const s of removals.values()) await Command.create({ router: s.router, type: 'disconnect', username: s.username });
+  await Session.deleteMany({ isp: isp._id, mac: { $in: macs } });
+  await Usage.deleteMany({ isp: isp._id, username: { $in: macs.map((m) => `nx-${m.replace(/:/g, '').toLowerCase()}`) } });
+  log(isp._id, 'admin', `Deleted customer ${macs[0]}`);
   res.json({ ok: true });
 });
 

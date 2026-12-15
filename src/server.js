@@ -5,6 +5,7 @@ const compression = require('compression');
 const mongoose = require('mongoose');
 const config = require('./config');
 const { sweep } = require('./sessions');
+const portalPage = require('./portal-page');
 const { seedAll, migrateRouters } = require('./lib');
 const { Isp } = require('./models');
 const { ispLink, subdomain, NAME, RESERVED } = require('./links');
@@ -22,7 +23,9 @@ app.use((req, res, next) => {
 // One database connection, opened by the first request that needs it (works on Vercel too)
 let ready;
 const connect = () => (ready ||= mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 8000 })
-  .then(async () => { await seedAll(config.testMinutes); await migrateRouters(); })
+  .then(() => { // upgrades of old records run alongside, so the first visitor is not kept waiting
+    seedAll(config.testMinutes).then(migrateRouters).catch((e) => console.error(e.message));
+  })
   .catch((err) => { ready = undefined; throw err; }));
 
 app.use('/api', (req, res, next) => {
@@ -42,17 +45,34 @@ app.get('/api/public/isp/:slug', async (req, res) => {
   res.json({ name: isp.name, link: ispLink(isp.username) });
 });
 
+// The WiFi sign-in page, filled in before it is sent
+app.get('/portal.html', async (req, res) => {
+  res.set('Cache-Control', 'no-store').type('html');
+  const { r, mac, preview } = req.query;
+  if (preview !== undefined || !r) return res.send(portalPage());
+  try {
+    await connect();
+    const offer = await require('./routes/portal').pageData(r, mac);
+    res.send(portalPage(offer || { error: 'This WiFi portal is not available' }));
+  } catch (err) {
+    console.error(err.message);
+    res.send(portalPage({ error: 'The WiFi page could not be loaded. Try again in a moment.' }));
+  }
+});
+
 /* Pages. They are read once; reading them this way also makes hosts such as Vercel include them. */
 const pub = path.join(__dirname, '..', 'public');
 const home = fs.readFileSync(path.join(__dirname, '..', 'public', 'home.html'), 'utf8');
 const dashboard = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.html'), 'utf8');
-const sendDashboard = (res, slug = '') => res.type('html').send(dashboard.replace('name="isp" content=""', `name="isp" content="${slug}"`));
+// pages hold nothing private, so the host may keep them ready near visitors until the next deployment
+const EDGE = 'public, max-age=0, s-maxage=86400, stale-while-revalidate=86400';
+const sendDashboard = (res, slug = '') => res.set('Cache-Control', EDGE).type('html').send(dashboard.replace('name="isp" content=""', `name="isp" content="${slug}"`));
 
 // "/" is the landing page, "/?billing=..." the admin portal, and each ISP has /<username> or <username>.<domain>
 app.get('/', (req, res) => {
   const slug = subdomain(req.hostname);
   if (req.query.billing !== undefined || slug) return sendDashboard(res, slug);
-  res.type('html').send(home);
+  res.set('Cache-Control', EDGE).type('html').send(home);
 });
 app.get('/isp', (req, res) => sendDashboard(res));
 // files whose address carries a version never change, so browsers may keep them

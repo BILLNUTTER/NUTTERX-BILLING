@@ -53,3 +53,5 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
   .actions .btn{width:100%}.site-head .logo{font-size:12px}.section{padding-top:56px}
   footer .wrap{justify-content:center;text-align:center}
 }
+
+.support-links{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}

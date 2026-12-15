@@ -28,9 +28,30 @@ const ispViews = (call, me, reload, repaint) => {
     ${actionButton('Copy link', 'copy', { text: me().link })}</div>`;
   const copyLink = async ({ text }) => { await copy(text); toast('Copied'); };
   const userLink = (kind, id, text) => `<a href="#/user/${kind}/${id}">${esc(text)}</a>`;
+  // Add time to a package, or pick the exact new expiry
+  function extendForm(title, current, path) {
+    const local = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const from = () => Math.max(Date.now(), new Date(current || 0).getTime());
+    modal(title, [
+      { name: 'add', label: 'Add time', value: '60', wide: true, options: [['60', '1 hour'], ['180', '3 hours'], ['360', '6 hours'], ['1440', '1 day'], ['4320', '3 days'], ['10080', '1 week'], ['43200', '30 days'], ['', 'Pick the date myself']] },
+      { name: 'expiresAt', label: 'New expiry', type: 'datetime-local', value: local(from() + 3600000), required: true, wide: true },
+    ], 'Save new expiry', async (body) => {
+      await call(path, { method: 'POST', body: { expiresAt: new Date(body.expiresAt).toISOString() } });
+      toast('Package extended');
+      reload();
+    }, (form) => {
+      form.elements.add.addEventListener('change', () => {
+        if (form.elements.add.value) form.elements.expiresAt.value = local(from() + form.elements.add.value * 60000);
+      });
+      form.elements.expiresAt.addEventListener('input', () => { form.elements.add.value = ''; });
+    });
+  }
+  const extendButton = (id, ends) => actionButton('Extend', 'extend', { id, ends: ends || '' });
+  const extendSession = ({ id, ends }) => extendForm('Extend package', ends, `/sessions/${id}/extend`);
   const sessionRows = (sessions) => sessions.map((s) => [
     userLink('hotspot', s._id, s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
-    ['active', 'pending'].includes(s.status) ? actionButton('Disconnect', 'kick', { id: s._id }, true) : '',
+    (s.status === 'failed' ? '' : extendButton(s._id, s.expiresAt))
+      + (['active', 'pending'].includes(s.status) ? actionButton('Disconnect', 'kick', { id: s._id }, true) : ''),
   ]);
   const sessionHead = ['Device', 'IP', 'Package', 'Router', 'Status', 'Started', 'Ends', ''];
   const kick = async ({ id }) => { await call(`/sessions/${id}/disconnect`, { method: 'POST' }); toast('Disconnected'); await reload(); };
@@ -160,7 +181,7 @@ const ispViews = (call, me, reload, repaint) => {
           ${panel('Setup checklist', steps.map(([done, text, link]) => `<div class="check">${done ? badge('done', 'on') : badge('to do', 'warn')}<a href="${link}">${text}</a></div>`).join(''))}</div>
           ${panel('Latest connections', table(sessionHead, sessionRows(recent), 'Nobody has connected yet.'))}`;
       },
-      actions: { kick, copy: copyLink },
+      actions: { kick, extend: extendSession, copy: copyLink },
     },
     active: {
       group: 'Network', title: 'Users', icon: 'wifi', live: true,
@@ -170,7 +191,7 @@ const ispViews = (call, me, reload, repaint) => {
         return panel(`Online now (${online.length})`, table(sessionHead, sessionRows(online), 'Nobody is online.'))
           + panel('History', table(sessionHead, sessionRows(sessions.filter((s) => !online.includes(s))), 'No past connections.'), searchBox);
       },
-      actions: { kick },
+      actions: { kick, extend: extendSession },
     },
     routers: {
       group: 'Network', title: 'Routers', icon: 'router', live: true,
@@ -219,12 +240,14 @@ const ispViews = (call, me, reload, repaint) => {
     },
     user: {
       hidden: true, parent: 'active', title: 'User profile', live: true,
+      actions: { extend: ({ id, kind, ends }) => extendForm('Extend package', ends, `/${kind === 'pppoe' ? 'clients' : 'sessions'}/${id}/extend`) },
       async render(kind, id) {
         const { user: u, live, totals, days: rows, history } = await call(`/profile-of/${kind}/${id}`);
         const facts = [['Package', u.packageName || '-'], ['Router', u.router], ...(u.kind === 'hotspot' ? [['IP', u.ip]] : [['PPPoE username', u.username]]),
           ['Started', when(u.startedAt)], ['Ends', when(u.expiresAt)]];
         return `<div class="head"><h2><a href="#/${u.kind === 'hotspot' ? 'active' : 'clients'}">← Back</a> / ${esc(u.title)}
-            ${u.online ? badge('online', 'on') : badge('offline')} ${statusBadge(u.status)}</h2></div>
+            ${u.online ? badge('online', 'on') : badge('offline')} ${statusBadge(u.status)}</h2>
+            <button data-do="extend" data-id="${u.id}" data-kind="${u.kind}" data-ends="${esc(u.expiresAt || '')}">Extend package</button></div>
           <div class="stats">${stat('Downloaded', bytes(totals.down))}${stat('Uploaded', bytes(totals.up))}${stat('Time online', hours(totals.seconds))}</div>
           ${panel('Live usage', liveGraph(live))}
           ${panel('Details', table(['', ''], facts.map(([k, v]) => [esc(k), esc(v)]), ''))}
@@ -244,7 +267,7 @@ const ispViews = (call, me, reload, repaint) => {
         return panel('Home clients (PPPoE)', table(['Customer', 'Username', 'Package', 'Router', 'Account', 'Connection', 'Expires', ''], data.clients.map((c) => [
           `<b>${userLink('pppoe', c._id, c.name)}</b><br><span class="muted">${esc([c.phone, c.location].filter(Boolean).join(' · '))}</span>`,
           esc(c.username), esc(c.packageName), esc(c.routerName), state(c), link(c), when(c.expiresAt),
-          actionButton('Renew', 'renew', { id: c._id }) + actionButton('Edit', 'edit', { id: c._id })
+          actionButton('Renew', 'renew', { id: c._id }) + extendButton(c._id, c.expiresAt) + actionButton('Edit', 'edit', { id: c._id })
             + actionButton(c.suspended ? 'Resume' : 'Suspend', 'suspend', { id: c._id, value: !c.suspended })
             + actionButton('Delete', 'remove', { id: c._id }, true),
         ]), 'No home clients yet.'), `<span>${searchBox}</span><button data-do="add">New client</button>`)
@@ -253,6 +276,7 @@ const ispViews = (call, me, reload, repaint) => {
       actions: {
         add: () => clientForm(),
         edit: ({ id }) => clientForm(clientData.clients.find((c) => c._id === id)),
+        extend: ({ id, ends }) => extendForm('Extend package', ends, `/clients/${id}/extend`),
         async renew({ id }) {
           const c = clientData.clients.find((x) => x._id === id);
           if (!(await ask(`Renew ${c.name} for one more period of ${c.packageName}?`, 'Renew'))) return;
@@ -291,13 +315,16 @@ const ispViews = (call, me, reload, repaint) => {
         const data = await call('/vouchers');
         voucherPackages = data.packages;
         const unused = data.vouchers.filter((v) => v.status === 'unused');
+        const used = data.vouchers.filter((v) => v.status === 'used');
         return panel(`Unused codes (${unused.length})`, unused.length
           ? `<div class="tickets">${unused.map((v) => `<div class="ticket"><span class="muted">${esc(me().name)}</span><b>${esc(v.code)}</b><span class="muted">${esc(v.packageName)}</span>
               <div class="no-print">${actionButton('Delete', 'remove', { id: v._id }, true)}</div></div>`).join('')}</div>`
           : '<div class="empty">No unused vouchers.</div>',
         '<span class="no-print"><button class="ghost" data-do="print">Print</button> <button data-do="add">Generate vouchers</button></span>')
-          + `<div class="no-print">${panel('Used codes', table(['Code', 'Package', 'Device', 'Used'],
-            data.vouchers.filter((v) => v.status === 'used').map((v) => [esc(v.code), esc(v.packageName), esc(v.mac), when(v.usedAt)]), 'No voucher has been used yet.'), searchBox)}</div>`;
+          + `<div class="no-print">${panel('Used codes', table(['Code', 'Package', 'Device', 'Used', 'Status', ''],
+            used.map((v) => [esc(v.code), esc(v.packageName), esc(v.mac), when(v.usedAt), v.inUse ? badge('in use', 'on') : badge('expired'),
+              actionButton('Delete', 'removeUsed', { id: v._id }, true)]), 'No voucher has been used yet.'),
+          `<span>${searchBox}</span>${used.some((v) => !v.inUse) ? '<button class="ghost danger" data-do="clear">Delete all expired</button>' : ''}`)}</div>`;
       },
       actions: {
         add: () => (voucherPackages.length ? modal('Generate vouchers', [
@@ -306,6 +333,17 @@ const ispViews = (call, me, reload, repaint) => {
         ], 'Generate', async (body) => { await call('/vouchers', { method: 'POST', body: { ...body, count: Number(body.count) } }); reload(); }) : toast('Create a package first', true)),
         print: () => window.print(),
         async remove({ id }) { await call(`/vouchers/${id}`, { method: 'DELETE' }); reload(); },
+        async removeUsed({ id }) {
+          if (!(await ask('Delete this used voucher? A customer who is online with it stays connected until the package ends.', 'Delete', true))) return;
+          await call(`/vouchers/${id}`, { method: 'DELETE' });
+          reload();
+        },
+        async clear() {
+          if (!(await ask('Delete all expired vouchers?', 'Delete expired', true))) return;
+          const { deleted } = await call('/vouchers', { method: 'DELETE' });
+          toast(`${deleted} expired vouchers deleted`);
+          reload();
+        },
       },
     },
     customers: {
@@ -418,6 +456,6 @@ const ispViews = (call, me, reload, repaint) => {
     },
     activity: { group: 'Account', title: 'Activity', icon: 'list', async render() { return panel('Activity log', logTable((await call('/logs')).logs), searchBox); } },
     news: { group: 'Account', title: 'What’s new', icon: 'star', async render() { return releaseNotes('isp'); } },
-    help: { group: 'Account', title: 'Help', icon: 'help', async render() { return ISP_HELP; } },
+    help: { group: 'Account', title: 'Help', icon: 'help', async render() { return `${panel('NUTTERX support', `<p>${SUPPORT}</p>`)}${ISP_HELP}`; } },
   };
 };

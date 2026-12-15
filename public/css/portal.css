@@ -36,7 +36,6 @@ body.pt{min-height:100vh;min-height:100dvh;margin:0;display:flex;flex-direction:
 .middle{margin:auto 0;padding:4px 0}
 #box>.pbox:only-child{margin:auto 0}
 .packs{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--gap,8px);margin-bottom:12px}
-.packs.circles{margin-left:-4px;margin-right:-4px}
 .pkg{min-width:0;width:var(--w);height:var(--h);font-size:var(--f,14px);overflow:hidden;overflow-wrap:anywhere}
 /* crowded pages and short screens: a little smaller, so more fits */
 .many .p-head{padding:12px 14px 4px}.many .p-head h1{font-size:26px;padding:6px 20px}.many .p-head p{margin-top:5px;font-size:15px}

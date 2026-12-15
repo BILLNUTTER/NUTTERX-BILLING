@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9
+- Captive portal is sent as one ready-made page: no loading screen; the router's login page jumps to it directly
+- Customers with an active package are reconnected automatically
+- Packages three a row with more space between them; speeds are no longer shown to hotspot users
+- ISP: extend a package or set a new expiry (hotspot and PPPoE); delete used and expired vouchers
+- Admin: Clients section, delete hotspot customers and PPPoE clients
+- Faster sign-in; pages are cached at the host's edge
+- NUTTERX support contacts on the website, sign-in pages and ISP dashboard
+
 ## 0.8
 - Hotspot sharing block: also drops traffic that arrives already forwarded (TTL 63/127), switches FastTrack off and restarts open connections
 - The router reports its blocking rules and the Routers page shows the result

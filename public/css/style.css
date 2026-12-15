@@ -133,3 +133,5 @@ details p{margin:8px 0 0}
 .release ul{margin:0;padding-left:20px}.release li{margin:5px 0}
 .signin{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 18px}
 .signin a{display:block;font-weight:700;word-break:break-all}
+
+.support{font-size:13px;line-height:1.7}.side .support{margin-bottom:12px}.side .support b{display:block;color:#fff}.side .support a{color:#7fe0bd}

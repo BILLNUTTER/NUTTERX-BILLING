@@ -51,7 +51,7 @@ function fit() {
   if (!packs) return;
   const count = packs.children.length;
   const layout = theme.layout;
-  const gap = layout === 'list' && count <= 6 ? 10 : 6;
+  const gap = layout === 'list' ? (count > 6 ? 7 : 11) : innerWidth < 360 ? 12 : 16; // room between rows and columns
   const outer = (el) => el.offsetHeight + parseFloat(getComputedStyle(el).marginTop) + parseFloat(getComputedStyle(el).marginBottom);
   // height left after everything that is not a package
   const others = [...box.children].filter((el) => el.className !== 'middle').concat([...$('.middle').children].filter((el) => el !== packs));
@@ -87,7 +87,7 @@ function home(message = '') {
   const steps = p.showSteps ? p.steps.split('\n').filter(Boolean) : [];
   document.body.classList.toggle('many', info.packages.length > 6); // smaller header so more fits
   const items = info.packages.map((x, i) => `<button class="pkg" data-i="${i}">
-      <span><b>${esc(x.name)}</b><small>${esc(duration(x.durationValue, x.durationUnit))}${x.downMbps ? ` · ${x.downMbps} Mbps` : ''}${x.devices > 1 ? ` · ${x.devices} devices` : ''}</small></span>
+      <span><b>${esc(x.name)}</b><small>${esc(duration(x.durationValue, x.durationUnit))}${x.devices > 1 ? ` · ${x.devices} devices` : ''}</small></span>
       <span><span class="price">${x.price ? esc(money(x.price, info.currency)) : 'Free'}</span>${x.price ? '' : '<span class="get">Connect free</span>'}</span></button>`).join('');
   show(`${steps.length ? `<div class="pbox steps"><h2>How to connect</h2><ol>${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
       ${info.phone ? `<p class="care">Customer care: ${esc(info.phone)}</p>` : ''}</div>` : ''}
@@ -172,23 +172,26 @@ if (preview) {
     home();
   });
   parent.postMessage('portal-ready', location.origin);
-} else {
-  (async () => {
-    // show the packages seen last time at once, then update them
-    const stored = `nx-portal-${key}`;
-    let before = '';
-    try {
-      before = localStorage.getItem(stored) || '';
-      if (before) { info = JSON.parse(before); paint(); home(); }
-    } catch { before = ''; }
-    try {
-      const fresh = await api(`/portal/${key}?mac=${encodeURIComponent(mac)}`);
-      const { session, ...offer } = fresh;
-      info = fresh;
-      try { localStorage.setItem(stored, JSON.stringify(offer)); } catch { /* storage off */ }
-      if (acted) return;
-      if (session) { paint(); follow(session); }
-      else if (JSON.stringify(offer) !== before && !$('#voucher input')?.value && !$('.sheet')) { paint(); home(); }
-    } catch (err) { if (!before) card(`<p>${esc(err.message)}</p>`); }
-  })();
+} else if (window.OFFER?.error) {
+  card(`<p>${esc(window.OFFER.error)}</p>`);
+} else if (window.OFFER) {
+  info = window.OFFER;
+  paint();
+  const { session } = info;
+  if (!session) home();
+  else if (session.status === 'active' && device) resume(session);
+  else follow(session);
+}
+
+// Someone with time left is put back online by itself
+function resume(session) {
+  const stamp = `nx-resumed-${session.id}`;
+  let recently = false; // the sign-in page came back at once: show the time left, do not loop
+  try {
+    recently = Date.now() - Number(sessionStorage.getItem(stamp)) < 40000;
+    sessionStorage.setItem(stamp, Date.now());
+  } catch { /* storage off */ }
+  if (recently) return follow(session);
+  follow(session, 9000); // the router needs a few seconds, then the phone moves on
+  post('reconnect', {}).catch((err) => { clearTimeout(leave); home(err.message); });
 }

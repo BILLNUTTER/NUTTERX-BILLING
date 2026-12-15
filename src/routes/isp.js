@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage, Counter } = require('../models');
 const { sign, requireRole, loginLimit } = require('../auth');
-const { disconnect, syncClient, sweep, isOnline, OPEN } = require('../sessions');
+const { disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN } = require('../sessions');
 const { installCommand, winboxAddress, PORT_NAME } = require('../mikrotik');
 const { hub } = require('../config');
 const usage = require('../usage');
@@ -13,6 +13,9 @@ const { ispLink } = require('../links');
 const { readPackage, log, voucherCode, weekChart, addPeriod, clientIds, onePerClient } = require('../lib');
 const { THEMES } = require('../../public/js/themes');
 
+const meView = ({ name, username, phone, email, currency, portal, blockedMacs }, asAdmin) =>
+  ({ name, username, phone, email, currency, portal, blockedMacs, asAdmin, link: ispLink(username) });
+
 router.post('/login', loginLimit, async (req, res) => {
   const isp = await Isp.findOne({ username: String(req.body.username || '').toLowerCase() });
   if (!isp || !(await bcrypt.compare(String(req.body.password || ''), isp.passwordHash))) {
@@ -20,7 +23,7 @@ router.post('/login', loginLimit, async (req, res) => {
   }
   if (!isp.active) return res.status(403).json({ error: 'This account is suspended. Contact NUTTERX.' });
   log(isp._id, isp.username, 'Signed in');
-  res.json({ token: sign({ role: 'isp', id: isp.id }) });
+  res.json({ token: sign({ role: 'isp', id: isp.id }), me: meView(isp, false) });
 });
 
 router.use(requireRole('isp'), async (req, res, next) => {
@@ -49,10 +52,7 @@ const sessionList = async (filter, limit = 200) => {
   return sessions.map((s) => ({ ...s, routerName: names.get(String(s.router)) || '-' }));
 };
 
-router.get('/me', (req, res) => {
-  const { name, username, phone, email, currency, portal, blockedMacs } = req.isp;
-  res.json({ name, username, phone, email, currency, portal, blockedMacs, asAdmin: req.asAdmin, link: ispLink(username) });
-});
+router.get('/me', (req, res) => res.json(meView(req.isp, req.asAdmin)));
 
 router.get('/overview', async (req, res) => {
   await sweep();
@@ -110,8 +110,10 @@ router.get('/vouchers', async (req, res) => {
     Voucher.find(mine(req)).sort('-createdAt').limit(500).lean(), Package.find(mine(req)).lean(),
   ]);
   const names = new Map(packages.map((p) => [String(p._id), p.name]));
+  const used = vouchers.filter((v) => v.status === 'used').map((v) => v._id);
+  const running = new Set((await Session.find(mine(req, { voucher: { $in: used }, status: { $in: OPEN } })).select('voucher').lean()).map((s) => String(s.voucher)));
   res.json({
-    vouchers: vouchers.map((v) => ({ ...v, packageName: names.get(String(v.package)) || '(deleted)' })),
+    vouchers: vouchers.map((v) => ({ ...v, packageName: names.get(String(v.package)) || '(deleted)', inUse: running.has(String(v._id)) })),
     packages: packages.filter((p) => p.type !== 'pppoe').map((p) => ({ id: p._id, name: p.name })),
   });
 });
@@ -124,6 +126,15 @@ router.post('/vouchers', async (req, res) => {
   for (let i = 0; i < count; i++) await Voucher.create({ isp: req.isp._id, package: pkg._id, code: voucherCode() });
   log(req.isp._id, req.actor, `Created ${count} vouchers for ${pkg.name}`);
   res.status(201).json({ ok: true });
+});
+
+// Clear out codes whose time is over. Connections are separate records, so nobody is cut off.
+router.delete('/vouchers', async (req, res) => {
+  await sweep();
+  const running = (await Session.find(mine(req, { status: { $in: OPEN } })).select('voucher').lean()).map((s) => s.voucher).filter(Boolean);
+  const { deletedCount } = await Voucher.deleteMany(mine(req, { status: 'used', _id: { $nin: running } }));
+  log(req.isp._id, req.actor, `Deleted ${deletedCount} expired vouchers`);
+  res.json({ deleted: deletedCount });
 });
 
 router.delete('/vouchers/:id', async (req, res) => {
@@ -305,6 +316,17 @@ router.post('/clients/:id/renew', async (req, res) => {
   res.json({ ok: true });
 });
 
+router.post('/clients/:id/extend', async (req, res) => {
+  const client = await findClient(req, res);
+  if (!client) return;
+  const date = readExpiry(req.body.expiresAt);
+  if (!date) return res.status(400).json({ error: 'Choose a date and time in the future (up to two years)' });
+  client.expiresAt = date;
+  await syncClient(client);
+  log(req.isp._id, req.actor, `Set ${client.name}'s expiry to ${date.toLocaleString('en-GB')}`);
+  res.json({ ok: true });
+});
+
 router.post('/clients/:id/suspend', async (req, res) => {
   const client = await findClient(req, res);
   if (!client) return;
@@ -336,6 +358,20 @@ router.post('/sessions/:id/disconnect', async (req, res) => {
   if (!s) return res.status(404).json({ error: 'That user is not connected' });
   await disconnect(s);
   log(req.isp._id, req.actor, `Disconnected ${s.mac}`);
+  res.json({ ok: true });
+});
+
+router.post('/sessions/:id/extend', async (req, res) => {
+  const s = await Session.findOne(mine(req, { _id: req.params.id }));
+  if (!s) return res.status(404).json({ error: 'User not found' });
+  const date = readExpiry(req.body.expiresAt);
+  if (!date) return res.status(400).json({ error: 'Choose a date and time in the future (up to two years)' });
+  if (req.isp.blockedMacs.includes(s.mac)) return res.status(409).json({ error: 'Unblock this device first' });
+  if (await Session.exists(mine(req, { mac: s.mac, status: { $in: OPEN }, _id: { $ne: s._id } }))) {
+    return res.status(409).json({ error: 'This device has a newer package. Extend that one instead.' });
+  }
+  await extend(s, date);
+  log(req.isp._id, req.actor, `Extended ${s.mac} (${s.packageName}) to ${date.toLocaleString('en-GB')}`);
   res.json({ ok: true });
 });
 

@@ -10,6 +10,7 @@ const staffViews = (call, reload) => {
   let isps = [];
   let plans = [];
   let planOptions = [];
+  let clients = { pppoe: [], hotspot: [] };
   const find = (id) => isps.find((i) => i._id === id);
   const patch = async (id, body, message) => { await call(`/isps/${id}`, { method: 'PATCH', body }); toast(message); reload(); };
   const planSelect = (value) => ({ name: 'plan', label: 'Billing package', value: value || '', wide: true, options: [['', 'None'], ...planOptions.map((p) => [p.id, p.name])] });
@@ -74,6 +75,35 @@ const staffViews = (call, reload) => {
         toggle: ({ id }) => patch(id, { active: !find(id).active }, 'Status changed'),
         async remove({ id }) {
           if (await ask(`Delete ${find(id).name} with all routers, packages, vouchers and records?`, 'Delete ISP', true)) { await call(`/isps/${id}`, { method: 'DELETE' }); reload(); }
+        },
+      },
+    },
+    clients: {
+      group: 'Manage', title: 'Clients', icon: 'users',
+      async render() {
+        clients = await call('/clients');
+        return panel('Hotspot customers', table(['ISP', 'Device', 'IP', 'Visits', 'Last package', 'Last seen', 'Status', ''], clients.hotspot.map((c) => [
+          esc(c.ispName), `${esc(c.mac)}${c.macs.length > 1 ? ` <span class="muted">+${c.macs.length - 1}</span>` : ''}`, esc(c.ip || '-'), c.visits, esc(c.lastPackage || '-'), when(c.lastSeen),
+          c.online ? badge('online', 'on') : badge('offline'), actionButton('Delete', 'removeHotspot', { isp: c.isp, mac: c.macs.join(',') }, true),
+        ]), 'No hotspot customers yet.'), searchBox)
+          + panel('Home clients (PPPoE)', table(['ISP', 'Name', 'Username', 'Phone', 'Expires', 'Status', ''], clients.pppoe.map((c) => [
+            esc(c.ispName), esc(c.name), esc(c.username), esc(c.phone || '-'), when(c.expiresAt),
+            c.suspended ? badge('suspended', 'off') : new Date(c.expiresAt) > new Date() ? badge('active', 'on') : badge('expired', 'off'),
+            actionButton('Delete', 'removePppoe', { id: c.id }, true),
+          ]), 'No home clients yet.'), searchBox);
+      },
+      actions: {
+        async removeHotspot({ isp, mac }) {
+          if (!(await ask('Delete this customer? They are disconnected and their history is removed.', 'Delete client', true))) return;
+          await call('/customers/delete', { method: 'POST', body: { isp, mac } });
+          toast('Client deleted');
+          reload();
+        },
+        async removePppoe({ id }) {
+          if (!(await ask('Delete this home client and remove the login from the router?', 'Delete client', true))) return;
+          await call(`/clients/${id}`, { method: 'DELETE' });
+          toast('Client deleted');
+          reload();
         },
       },
     },

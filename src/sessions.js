@@ -45,6 +45,28 @@ async function disconnect(session, status = 'disconnected') {
   await Command.create({ router: session.router, session: session._id, type: 'disconnect' });
 }
 
+// Set a new end time for a hotspot purchase, also one that has already run out.
+// Devices sharing the purchase all get the same time.
+async function extend(session, expiresAt) {
+  const shared = session.group ? await Session.find({ isp: session.isp, group: session.group, status: { $in: OPEN } }) : [];
+  const list = shared.some((s) => s.id === session.id) ? shared : [session, ...shared];
+  for (const s of list) {
+    // waiting to connect keeps waiting; anything else counts as active again
+    if (s.status !== 'pending') s.status = 'active';
+    s.startedAt = s.startedAt || new Date();
+    s.expiresAt = expiresAt;
+    await s.save();
+    await Command.deleteMany({ session: s._id });
+    await Command.create({ router: s.router, session: s._id, type: 'connect' });
+  }
+}
+
+// A new expiry chosen by an ISP: in the future and within two years
+const readExpiry = (value) => {
+  const date = new Date(value);
+  return date > new Date() && date - Date.now() < 731 * 86400000 ? date : null;
+};
+
 // Tell the router what a PPPoE login should look like now
 async function syncClient(client) {
   client.live = !client.suspended && client.expiresAt > new Date();
@@ -60,13 +82,15 @@ let swept = 0;
 async function sweep() {
   if (Date.now() - swept < 2000) return;
   swept = Date.now();
-  const over = await Session.find({ status: 'active', expiresAt: { $lte: new Date() } });
+  // looked up together, which saves round trips to the database
+  const [over, stale] = await Promise.all([
+    Session.find({ status: 'active', expiresAt: { $lte: new Date() } }),
+    Session.find({ status: 'pending', createdAt: { $lte: new Date(Date.now() - 120000) } }),
+  ]);
   for (const s of over) await disconnect(s, 'expired');
-
-  const stale = await Session.find({ status: 'pending', createdAt: { $lte: new Date(Date.now() - 120000) } });
   for (const s of stale) await disconnect(s, 'failed');
 
   for (const c of await Client.find({ live: true, expiresAt: { $lte: new Date() } })) await syncClient(c);
 }
 
-module.exports = { connect, disconnect, syncClient, sweep, isOnline, OPEN };
+module.exports = { connect, disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN };

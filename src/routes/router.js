@@ -47,7 +47,8 @@ router.get('/poll/:token', async (req, res) => {
     } else if (command.type === 'ppp-remove') {
       part = mikrotik.pppScript(nas, command);
     } else {
-      const session = await Session.findById(command.session);
+      // a removal for a deleted customer carries only the username
+      const session = command.session ? await Session.findById(command.session) : command.username && { username: command.username };
       if (!session) { await command.deleteOne(); continue; }
       part = mikrotik.commandScript(nas, command, session);
     }

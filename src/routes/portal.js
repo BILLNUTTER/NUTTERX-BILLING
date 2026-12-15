@@ -26,20 +26,27 @@ router.param('key', async (req, res, next, key) => {
   next();
 });
 
-router.get('/:key', async (req, res) => {
-  const { nas, isp } = req.found;
-  await sweep();
-  const mac = String(req.query.mac || '').toUpperCase();
-  const current = MAC.test(mac) ? await Session.findOne({ router: nas._id, mac, status: { $in: OPEN } }) : null;
-  const packages = await Package.find({ isp: isp._id, active: true, type: { $ne: 'pppoe' } }).sort('price');
-  res.json({
-    isp: isp.name, phone: isp.phone, currency: isp.currency, portal: isp.portal,
+// Everything the portal page shows. Speeds are deliberately left out.
+async function offer({ nas, isp }, device) {
+  const mac = String(device || '').toUpperCase();
+  const [current, packages] = await Promise.all([
+    MAC.test(mac) ? Session.findOne({ router: nas._id, mac, status: { $in: OPEN } }) : null,
+    Package.find({ isp: isp._id, active: true, type: { $ne: 'pppoe' } }).sort('price'),
+  ]);
+  const { welcome, color, theme, title, showSteps, steps, showVoucher } = isp.portal;
+  return {
+    isp: isp.name, phone: isp.phone, currency: isp.currency,
+    portal: { welcome, color, theme, title, showSteps, steps, showVoucher },
     packages: packages.map((p) => ({
-      id: p.id, name: p.name, price: p.price, durationValue: p.durationValue, durationUnit: p.durationUnit,
-      downMbps: p.downMbps, upMbps: p.upMbps, devices: p.devices,
+      id: p.id, name: p.name, price: p.price, durationValue: p.durationValue, durationUnit: p.durationUnit, devices: p.devices,
     })),
     session: current && (await view(current)),
-  });
+  };
+}
+
+router.get('/:key', async (req, res) => {
+  await sweep();
+  res.json(await offer(req.found, req.query.mac));
 });
 
 // Shared checks before a device can be put online
@@ -130,3 +137,10 @@ router.get('/:key/session/:id', async (req, res) => {
 });
 
 module.exports = router;
+// used to build the portal page itself
+module.exports.pageData = async (key, mac) => {
+  const found = await load(key);
+  if (!found) return null;
+  await sweep();
+  return offer(found, mac);
+};

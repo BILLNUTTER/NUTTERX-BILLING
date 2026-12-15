@@ -67,6 +67,7 @@ function authPage(title, about, form) {
   app.innerHTML = `<div class="auth"><div class="auth-card">
     <aside>${logo}<div><h1>${title.side}</h1><ul>${title.points.map((t) => `<li>${t}</li>`).join('')}</ul></div><span>${about}</span></aside>
     <section><div class="auth-form"><div class="auth-logo">${logo}</div>${form}
+      ${role === 'isp' ? `<p class="center muted support">Need help? ${SUPPORT}</p>` : ''}
       <p class="center muted"><a href="/">← Back to the website</a></p></div></section></div></div>`;
 }
 const ISP_SIDE = { side: 'Your hotspot business, in one place', points: ['Packages with speed limits', 'Voucher codes you can print', 'Live view of who is online'] };
@@ -94,31 +95,37 @@ function showFinder() {
 async function showLogin() {
   const admin = role === 'staff';
   if (!admin && !slug) return showFinder();
-  let name = '';
-  if (!admin) {
-    try { ({ name } = await api(`/public/isp/${encodeURIComponent(slug)}`)); }
-    catch (err) {
-      showFinder();
-      $('#find .error').textContent = err.status === 404 ? `There is no ISP account called “${slug}”.` : err.message;
-      return;
-    }
-  }
-  document.title = admin ? 'Admin · NUTTERX' : `${name} · Sign in`;
+  document.title = admin ? 'Admin · NUTTERX' : 'Sign in';
+  // the form is shown at once; the business name is filled in when the server answers
   authPage(admin ? STAFF_SIDE : ISP_SIDE, admin ? 'Authorised NUTTERX staff only.' : 'Powered by NUTTERX.',
-    `<form id="login"><h1>${admin ? 'Admin sign in' : esc(name)}</h1><p class="muted">${admin ? 'Enter your username and password.' : `Sign in as <b>${esc(slug)}</b>`}</p>
+    `<form id="login"><h1 id="isp-name">${admin ? 'Admin sign in' : 'ISP sign in'}</h1><p class="muted">${admin ? 'Enter your username and password.' : `Sign in as <b>${esc(slug)}</b>`}</p>
       ${admin ? '<label>Username<input name="username" autocomplete="username" required></label>' : `<input name="username" autocomplete="username" value="${esc(slug)}" hidden>`}
       <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
       <label><input type="checkbox" id="peek">Show password</label>
       <div class="error" role="alert"></div><button>Sign in</button>
       ${admin ? '' : '<p class="center muted"><a href="/isp">Not your account?</a></p>'}</form>`);
+  if (!admin) {
+    api(`/public/isp/${encodeURIComponent(slug)}`).then(({ name }) => {
+      if (!$('#isp-name')) return;
+      $('#isp-name').textContent = name;
+      document.title = `${name} · Sign in`;
+    }).catch((err) => {
+      if (!$('#isp-name')) return;
+      if (err.status !== 404) return;
+      showFinder();
+      $('#find .error').textContent = `There is no ISP account called “${slug}”.`;
+    });
+  }
   $('#peek').onchange = (e) => { $('[name=password]').type = e.target.checked ? 'text' : 'password'; };
   $('#login').onsubmit = (e) => {
     e.preventDefault();
     const { username, password } = formData(e.target);
     busy(e.submitter, async () => {
       try {
-        ({ token } = await api(`/${role}/login`, { method: 'POST', body: { username, password, ...(admin && { key: billingKey }) } }));
+        const signed = await api(`/${role}/login`, { method: 'POST', body: { username, password, ...(admin && { key: billingKey }) } });
+        token = signed.token;
         sessionStorage.setItem(store, token);
+        if (signed.me) sessionStorage.setItem(cacheKey(), JSON.stringify({ '/me': signed.me }));
         if (admin) sessionStorage.setItem('nx-billing-key', billingKey);
         await start();
       } catch (err) { $('#login .error').textContent = err.message; }
@@ -140,7 +147,7 @@ function shell() {
   }).join('');
   const tabs = TABS[role].map((id) => `<a href="#/${id}" data-view="${id}">${icon(views[id].icon)}<span>${views[id].title}</span></a>`).join('');
   app.innerHTML = `<div class="shell"><nav class="side"><a class="logo" href="/"><i>N</i>NUTTERX BILLING</a>${links}
-      <div class="who"><div id="who"></div><button id="out">Sign out</button></div></nav>
+      <div class="who">${role === 'isp' ? `<div class="support"><b>NUTTERX support</b>${SUPPORT}</div>` : ''}<div id="who"></div><button id="out">Sign out</button></div></nav>
     <div class="main">${me?.asAdmin ? `<div class="banner">You are viewing this ISP account as admin. <button class="small" id="back">Return to admin</button></div>` : ''}
       <header class="top"><h1 id="title"></h1><span class="muted" id="sub"></span></header>
       <div class="content" id="view"></div></div><div class="shade"></div>
