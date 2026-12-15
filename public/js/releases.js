@@ -3,7 +3,7 @@ const RELEASES = [
   { version: '0.9', title: 'Faster pages, extend packages, support contacts',
     all: ['Pages open and show their content sooner'],
     isp: ['The WiFi page opens at once, and customers with time left are reconnected by themselves',
-      'Extend a user\u2019s package or set a new expiry', 'Delete used and expired vouchers without cutting anyone off',
+      'Extend a user\u2019s package or set a new expiry, or delete a user', 'Delete used and expired vouchers without cutting anyone off',
       'WiFi page: three packages a row with more space, and no speeds shown', 'NUTTERX support on WhatsApp and phone'],
     admin: ['New Clients section: view and delete any ISP\u2019s customers'] },
   { version: '0.8', title: 'Stronger hotspot sharing block',

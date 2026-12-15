@@ -375,6 +375,21 @@ router.post('/sessions/:id/extend', async (req, res) => {
   res.json({ ok: true });
 });
 
+// Delete a customer: taken off the router, and their history removed
+router.post('/customers/delete', async (req, res) => {
+  const macs = String(req.body.mac || '').toUpperCase().split(',').map((m) => m.trim()).filter((m) => /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(m)).slice(0, 50);
+  if (!macs.length) return res.status(400).json({ error: 'Customer not found' });
+  const sessions = await Session.find(mine(req, { mac: { $in: macs } }));
+  if (!sessions.length) return res.status(404).json({ error: 'Customer not found' });
+  const open = new Map(sessions.filter((s) => OPEN.includes(s.status)).map((s) => [`${s.router}|${s.username}`, s]));
+  await Command.deleteMany({ session: { $in: sessions.map((s) => s._id) } });
+  for (const s of open.values()) await Command.create({ router: s.router, type: 'disconnect', username: s.username });
+  await Session.deleteMany(mine(req, { mac: { $in: macs } }));
+  await Usage.deleteMany(mine(req, { username: { $in: macs.map((m) => `nx-${m.replace(/:/g, '').toLowerCase()}`) } }));
+  log(req.isp._id, req.actor, `Deleted customer ${macs[0]}`);
+  res.json({ ok: true });
+});
+
 router.get('/customers', async (req, res) => {
   const sessions = await Session.find(mine(req, { status: { $ne: 'failed' } })).sort('-createdAt').lean();
   const id = clientIds(sessions);
@@ -432,7 +447,7 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
   const sum = (key) => rows.reduce((n, r) => n + r[key], 0);
   res.json({
     user: {
-      title: hotspot ? item.mac : item.name, kind: req.params.kind, id: item.id,
+      title: hotspot ? item.mac : item.name, kind: req.params.kind, id: item.id, macs: hotspot ? macs : [],
       packageName: hotspot ? item.packageName : pkg?.name, router: nas?.name || '-', ip: item.ip, username: item.username,
       status: hotspot ? item.status : item.suspended ? 'suspended' : item.expiresAt > new Date() ? 'active' : 'expired',
       online: hotspot ? item.status === 'active' : !!nas && isOnline(nas) && nas.pppOnline.includes(item.username),

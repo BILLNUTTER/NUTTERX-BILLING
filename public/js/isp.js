@@ -46,12 +46,19 @@ const ispViews = (call, me, reload, repaint) => {
       form.elements.expiresAt.addEventListener('input', () => { form.elements.add.value = ''; });
     });
   }
+  const removeUser = async ({ mac }) => {
+    if (!(await ask('Delete this user? They are disconnected and their history is removed.', 'Delete user', true))) return;
+    await call('/customers/delete', { method: 'POST', body: { mac } });
+    toast('User deleted');
+    if (location.hash.startsWith('#/user/')) location.hash = '#/active'; else reload();
+  };
   const extendButton = (id, ends) => actionButton('Extend', 'extend', { id, ends: ends || '' });
   const extendSession = ({ id, ends }) => extendForm('Extend package', ends, `/sessions/${id}/extend`);
   const sessionRows = (sessions) => sessions.map((s) => [
     userLink('hotspot', s._id, s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
     (s.status === 'failed' ? '' : extendButton(s._id, s.expiresAt))
-      + (['active', 'pending'].includes(s.status) ? actionButton('Disconnect', 'kick', { id: s._id }, true) : ''),
+      + (['active', 'pending'].includes(s.status) ? actionButton('Disconnect', 'kick', { id: s._id }, true) : '')
+      + actionButton('Delete', 'removeUser', { mac: s.mac }, true),
   ]);
   const sessionHead = ['Device', 'IP', 'Package', 'Router', 'Status', 'Started', 'Ends', ''];
   const kick = async ({ id }) => { await call(`/sessions/${id}/disconnect`, { method: 'POST' }); toast('Disconnected'); await reload(); };
@@ -181,7 +188,7 @@ const ispViews = (call, me, reload, repaint) => {
           ${panel('Setup checklist', steps.map(([done, text, link]) => `<div class="check">${done ? badge('done', 'on') : badge('to do', 'warn')}<a href="${link}">${text}</a></div>`).join(''))}</div>
           ${panel('Latest connections', table(sessionHead, sessionRows(recent), 'Nobody has connected yet.'))}`;
       },
-      actions: { kick, extend: extendSession, copy: copyLink },
+      actions: { kick, removeUser, extend: extendSession, copy: copyLink },
     },
     active: {
       group: 'Network', title: 'Users', icon: 'wifi', live: true,
@@ -191,7 +198,7 @@ const ispViews = (call, me, reload, repaint) => {
         return panel(`Online now (${online.length})`, table(sessionHead, sessionRows(online), 'Nobody is online.'))
           + panel('History', table(sessionHead, sessionRows(sessions.filter((s) => !online.includes(s))), 'No past connections.'), searchBox);
       },
-      actions: { kick, extend: extendSession },
+      actions: { kick, removeUser, extend: extendSession },
     },
     routers: {
       group: 'Network', title: 'Routers', icon: 'router', live: true,
@@ -240,14 +247,15 @@ const ispViews = (call, me, reload, repaint) => {
     },
     user: {
       hidden: true, parent: 'active', title: 'User profile', live: true,
-      actions: { extend: ({ id, kind, ends }) => extendForm('Extend package', ends, `/${kind === 'pppoe' ? 'clients' : 'sessions'}/${id}/extend`) },
+      actions: { removeUser, extend: ({ id, kind, ends }) => extendForm('Extend package', ends, `/${kind === 'pppoe' ? 'clients' : 'sessions'}/${id}/extend`) },
       async render(kind, id) {
         const { user: u, live, totals, days: rows, history } = await call(`/profile-of/${kind}/${id}`);
         const facts = [['Package', u.packageName || '-'], ['Router', u.router], ...(u.kind === 'hotspot' ? [['IP', u.ip]] : [['PPPoE username', u.username]]),
           ['Started', when(u.startedAt)], ['Ends', when(u.expiresAt)]];
         return `<div class="head"><h2><a href="#/${u.kind === 'hotspot' ? 'active' : 'clients'}">← Back</a> / ${esc(u.title)}
             ${u.online ? badge('online', 'on') : badge('offline')} ${statusBadge(u.status)}</h2>
-            <button data-do="extend" data-id="${u.id}" data-kind="${u.kind}" data-ends="${esc(u.expiresAt || '')}">Extend package</button></div>
+            <span><button data-do="extend" data-id="${u.id}" data-kind="${u.kind}" data-ends="${esc(u.expiresAt || '')}">Extend package</button>
+            ${u.kind === 'hotspot' ? ` <button class="ghost danger" data-do="removeUser" data-mac="${esc(u.macs.join(','))}">Delete user</button>` : ''}</span></div>
           <div class="stats">${stat('Downloaded', bytes(totals.down))}${stat('Uploaded', bytes(totals.up))}${stat('Time online', hours(totals.seconds))}</div>
           ${panel('Live usage', liveGraph(live))}
           ${panel('Details', table(['', ''], facts.map(([k, v]) => [esc(k), esc(v)]), ''))}
@@ -353,12 +361,14 @@ const ispViews = (call, me, reload, repaint) => {
         return panel('Customers', table(['Device', 'IP', 'Visits', 'Last package', 'First seen', 'Last seen', 'Status', ''], customers.map((c) => [
           `${esc(c.mac)}${c.macs.length > 1 ? ` <span class="muted">+${c.macs.length - 1}</span>` : ''}`, esc(c.ip || '-'), c.visits, esc(c.lastPackage || '-'), when(c.firstSeen), when(c.lastSeen),
           c.blocked ? badge('blocked', 'off') : c.online ? badge('online', 'on') : badge('offline'),
-          c.blocked ? actionButton('Unblock', 'unblock', { mac: c.macs.join(',') }) : actionButton('Block', 'block', { mac: c.macs.join(',') }, true),
+          (c.blocked ? actionButton('Unblock', 'unblock', { mac: c.macs.join(',') }) : actionButton('Block', 'block', { mac: c.macs.join(',') }, true))
+            + (c.visits ? actionButton('Delete', 'removeUser', { mac: c.macs.join(',') }, true) : ''),
         ]), 'No customers yet.'), `<span>${searchBox}</span><button class="ghost" data-do="blockMac">Block a device</button>`);
       },
       actions: {
         async block({ mac }) { if (await ask(`Block ${mac.split(',')[0]}?`, 'Block', true)) await block(mac, true); },
         unblock: ({ mac }) => block(mac, false),
+        removeUser,
         blockMac: () => modal('Block a device', [{ name: 'mac', label: 'MAC address', placeholder: 'AA:BB:CC:11:22:33', required: true, wide: true }], 'Block', ({ mac }) => block(mac, true)),
       },
     },
