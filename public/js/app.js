@@ -67,7 +67,7 @@ function authPage(title, about, form) {
   app.innerHTML = `<div class="auth"><div class="auth-card">
     <aside>${logo}<div><h1>${title.side}</h1><ul>${title.points.map((t) => `<li>${t}</li>`).join('')}</ul></div><span>${about}</span></aside>
     <section><div class="auth-form"><div class="auth-logo">${logo}</div>${form}
-      ${role === 'isp' ? `<p class="center muted support">Need help? ${SUPPORT}</p>` : ''}
+      ${role === 'isp' ? `<div class="support-box">${SUPPORT_BUTTON}</div>` : ''}
       <p class="center muted"><a href="/">← Back to the website</a></p></div></section></div></div>`;
 }
 const ISP_SIDE = { side: 'Your hotspot business, in one place', points: ['Packages with speed limits', 'Voucher codes you can print', 'Live view of who is online'] };
@@ -147,7 +147,7 @@ function shell() {
   }).join('');
   const tabs = TABS[role].map((id) => `<a href="#/${id}" data-view="${id}">${icon(views[id].icon)}<span>${views[id].title}</span></a>`).join('');
   app.innerHTML = `<div class="shell"><nav class="side"><a class="logo" href="/"><i>N</i>NUTTERX BILLING</a>${links}
-      <div class="who">${role === 'isp' ? `<div class="support"><b>NUTTERX support</b>${SUPPORT}</div>` : ''}<div id="who"></div><button id="out">Sign out</button></div></nav>
+      <div class="who">${role === 'isp' ? `<div class="support">${SUPPORT_BUTTON}</div>` : ''}<div id="who"></div><button id="out">Sign out</button></div></nav>
     <div class="main">${me?.asAdmin ? `<div class="banner">You are viewing this ISP account as admin. <button class="small" id="back">Return to admin</button></div>` : ''}
       <header class="top"><h1 id="title"></h1><span class="chip" id="sub"></span></header>
       <div class="content" id="view"></div></div><div class="shade"></div>

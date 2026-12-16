@@ -597,6 +597,6 @@ const ispViews = (call, me, reload, repaint) => {
     },
     activity: { group: 'Account', title: 'Activity', icon: 'list', async render() { return panel('Activity log', logTable((await call('/logs')).logs), searchBox); } },
     news: { group: 'Account', title: 'What’s new', icon: 'star', async render() { return releaseNotes('isp'); } },
-    help: { group: 'Account', title: 'Help', icon: 'help', async render() { return `${panel('NUTTERX support', `<p>${SUPPORT}</p>`)}${ISP_HELP}`; } },
+    help: { group: 'Account', title: 'Help', icon: 'help', async render() { return `${panel('NUTTERX support', `<p class="muted">Questions about your account, router or customers? Message us on WhatsApp.</p>${SUPPORT_BUTTON}`)}${ISP_HELP}`; } },
   };
 };

@@ -24,5 +24,7 @@ const money = (amount, currency = 'KES') => `${currency} ${Number(amount || 0).t
 const duration = (value, unit) => `${value} ${value === 1 ? unit.replace(/s$/, '') : unit}`;
 const speed = (down, up) => (down || up ? `${down || '∞'} down / ${up || '∞'} up Mbps` : 'Full speed');
 
-// NUTTERX support for ISPs
-const SUPPORT = '<a href="https://wa.me/254758891491" target="_blank" rel="noopener">WhatsApp</a> · <a href="tel:+254758891491">Call +254758891491</a> · <a href="https://whatsapp.com/channel/0029VbCcIrFEAKWNxpi8qR2V" target="_blank" rel="noopener">WhatsApp channel</a>';
+// NUTTERX support: one button that opens a WhatsApp chat
+const WA_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 01-13.4 7.8L3 21l1.3-4.4A9 9 0 1121 12z"/></svg>';
+const SUPPORT_BUTTON = `<a class="btn wa" href="https://wa.me/254758891491?text=Hello%20NUTTERX%20support" target="_blank" rel="noopener">${WA_ICON}Chat with NUTTERX support</a>`;
+const SUPPORT = SUPPORT_BUTTON;

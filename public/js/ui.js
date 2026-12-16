@@ -19,7 +19,7 @@ const actionButton = (label, action, data = {}, danger = false) =>
 
 // rows are already-escaped HTML cells
 const table = (headings, rows, empty) => (rows.length
-  ? `<div class="table"><table><thead><tr>${headings.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+  ? `<div class="table"><table>${headings.some(Boolean) ? `<thead><tr>${headings.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>` : ''}
      <tbody>${rows.map((cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
   : `<div class="empty">${esc(empty)}</div>`);
 

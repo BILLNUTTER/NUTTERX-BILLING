@@ -575,12 +575,14 @@ router.get('/analytics', async (req, res) => {
     return [...map.values()].map((g) => ({ ...g, users: g.users.size })).sort((a, b) => b.down - a.down || b.connections - a.connections);
   };
   const router$ = (x) => names.get(String(x.router)) || '-';
+  const label = whoIs(await Account.find(mine(req)).select('name macs username').lean(), routers);
+  const nameOf = (v) => (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(v || '') ? label(String(v).toUpperCase()) || v : v);
   const all = group(() => 'all', () => ({}))[0] || { connections: 0, sales: 0, down: 0, up: 0, seconds: 0, users: 0 };
   res.json({
     days, router: only?.id || '', routers: routers.map((r) => ({ id: r.id, name: r.name })), totals: all,
     packages: group((x) => x.packageName || '-', (x) => ({ name: x.packageName || '-' })),
     byRouter: group(router$, (x) => ({ name: router$(x) })),
-    byUser: group((x) => `${who(x)}|${router$(x)}|${x.packageName}`, (x) => ({ name: x.mac || x.label, router: router$(x), packageName: x.packageName || '-' })).slice(0, 300),
+    byUser: group((x) => `${who(x)}|${router$(x)}|${x.packageName}`, (x) => ({ name: nameOf(x.mac || x.label), router: router$(x), packageName: x.packageName || '-' })).slice(0, 300),
   });
 });
 

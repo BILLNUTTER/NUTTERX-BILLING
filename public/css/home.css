@@ -129,3 +129,23 @@ footer{padding:54px 0 0;margin-top:90px}
   .pm-row{grid-template-columns:90px 1fr auto}
   .band .wrap{gap:8px 20px;font-size:12.5px}
 }
+
+.support-cards.two{grid-template-columns:repeat(2,1fr);max-width:720px;margin:0 auto}
+.fab-channel{position:fixed;right:20px;bottom:20px;z-index:20;display:flex;align-items:center;gap:0;height:56px;min-width:56px;padding:0 16px;border-radius:99px;background:#1fa855;color:#fff;text-decoration:none;font-weight:700;font-size:14px;box-shadow:0 12px 30px rgba(8,22,18,.35);overflow:hidden;transition:gap .18s,padding .18s,transform .12s}
+.fab-channel svg{width:24px;height:24px;flex:none}
+.fab-channel span{max-width:0;opacity:0;white-space:nowrap;transition:max-width .22s,opacity .18s}
+.fab-channel:hover,.fab-channel:focus-visible{gap:10px;padding:0 20px 0 16px}.fab-channel:hover span,.fab-channel:focus-visible span{max-width:180px;opacity:1}
+.fab-channel:active{transform:scale(.95)}
+@media (max-width:920px){.support-cards.two{grid-template-columns:1fr}}
+@media (max-width:560px){.fab-channel{right:14px;bottom:14px;height:52px;min-width:52px}}
+
+@media (max-width:920px){
+  .hero .wrap{grid-template-columns:1fr;text-align:center;gap:40px}
+  .hero p.lead{margin-left:auto;margin-right:auto}.hero .actions,.hero .ticks{justify-content:center}
+  .hero-art{width:100%}
+}
+@media (max-width:560px){
+  .hero h1{font-size:34px}
+  .hero .actions .btn{flex:1 1 100%}
+  .mock-rows div:nth-child(3){display:none}
+}

@@ -89,3 +89,6 @@ body.pt{min-height:100vh;min-height:100dvh;margin:0;display:flex;flex-direction:
 
 #signin .pin{flex:0 0 6.4em;width:6.4em;min-width:0;text-align:center}
 #signin .code-row input{min-width:0}
+
+#signin .code-row{flex-wrap:wrap}#signin .code-row input:not(.pin){flex:1 1 7em}#signin .code-row button{flex:1 1 100%}
+@media (min-width:380px){#signin .code-row button{flex:0 0 auto}}

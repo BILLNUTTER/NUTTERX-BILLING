@@ -231,4 +231,15 @@ details{border-radius:12px}
 }
 
 td button.small{padding:4px 9px}
-td:last-child{text-align:right}
+td:last-child:has(button){text-align:right}
+
+/* support button */
+.btn.wa{background:#1fa855;gap:9px;box-shadow:0 6px 16px rgba(31,168,85,.3)}
+.btn.wa svg{width:18px;height:18px;flex:none}
+.side .support{margin:0 0 12px}.side .support .btn.wa{width:100%;padding:10px 12px;font-size:13.5px}
+.support-box{margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}.support-box .btn.wa{width:100%}
+
+.side .support a.btn{color:#fff}
+.side a.nav{padding:7px 11px}.side h4{margin:14px 10px 4px}
+.side .who{padding-top:12px}.side .who #who{font-weight:600;color:#fff}
+th:last-child:empty{width:1%}

@@ -4,6 +4,9 @@
 - New design: landing page (dashboard and profile previews, support cards, full footer), sign-in page and dashboard (cleaner sidebar, top bar with account chip, stat cards, tables)
 - Lists show only the customer's name: typed name, else the device name from the router, else the customer's username. The MAC address is inside the profile
 - Tap anywhere on a user's row to open the profile
+- NUTTERX support is one button that opens a WhatsApp chat; the WhatsApp channel is a floating icon on the landing page
+- Profile and other inner pages: cleaner two-column detail tables
+- "What's new" lists technical changes only (MikroTik, payments, ISPs and their sites)
 
 ## 0.12
 - Customers are listed by name (their own name, else the device name from the router); the device address (MAC) is inside the profile under Device info
