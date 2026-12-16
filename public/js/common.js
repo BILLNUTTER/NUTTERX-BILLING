@@ -3,7 +3,10 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 const when = (d) => (d ? new Date(d).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-');
 
 async function api(path, { method = 'GET', body, token } = {}) {
+  const stop = new AbortController(); // a request that gets no answer fails instead of waiting forever
+  const timer = setTimeout(() => stop.abort(), 20000);
   const res = await fetch(`/api${path}`, {
+    signal: stop.signal,
     method,
     headers: {
       ...(body && { 'Content-Type': 'application/json' }),
@@ -11,6 +14,7 @@ async function api(path, { method = 'GET', body, token } = {}) {
     },
     body: body && JSON.stringify(body),
   });
+  clearTimeout(timer);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
   return data;

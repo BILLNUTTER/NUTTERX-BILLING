@@ -15,7 +15,9 @@ async function load(key) {
 
 // Shared purchases show the code and how many devices are on it
 async function view(s) {
-  const base = { id: s.id, status: s.status, expiresAt: s.expiresAt, packageName: s.packageName, devices: s.devices, now: new Date() };
+  const base = { id: s.id, status: s.status, expiresAt: s.expiresAt, packageName: s.packageName, devices: s.devices, now: new Date(),
+    // true until the router has picked up the instruction to put this device online
+    queued: !!(await Command.exists({ session: s._id, type: 'connect' })) };
   if (s.devices > 1) Object.assign(base, { joinCode: s.joinCode, used: await Session.countDocuments({ group: s.group, status: { $in: OPEN } }) });
   return base;
 }
@@ -30,7 +32,11 @@ router.param('key', async (req, res, next, key) => {
 async function offer({ nas, isp }, device) {
   const mac = String(device || '').toUpperCase();
   const [current, packages] = await Promise.all([
-    MAC.test(mac) ? Session.findOne({ router: nas._id, mac, status: { $in: OPEN }, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }) : null,
+    // time left, or a request from the last two minutes; older leftovers are not shown
+    MAC.test(mac) ? Session.findOne({ router: nas._id, mac, $or: [
+      { status: 'active', $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] },
+      { status: 'pending', createdAt: { $gt: new Date(Date.now() - 120000) } },
+    ] }) : null,
     Package.find({ isp: isp._id, active: true, type: { $ne: 'pppoe' } }).sort('price'),
   ]);
   const { welcome, color, theme, title, showSteps, steps, showVoucher } = isp.portal;
@@ -45,7 +51,7 @@ async function offer({ nas, isp }, device) {
 }
 
 router.get('/:key', async (req, res) => {
-  sweep().catch(() => {});
+  await Promise.race([sweep().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1000))]);
   res.json(await offer(req.found, req.query.mac));
 });
 
@@ -141,6 +147,7 @@ module.exports = router;
 module.exports.pageData = async (key, mac) => {
   const found = await load(key);
   if (!found) return null;
-  sweep().catch(() => {}); // cleanup runs alongside, the page does not wait for it
+  // cleanup is quick, but never worth more than a second of waiting
+  await Promise.race([sweep().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1000))]);
   return offer(found, mac);
 };

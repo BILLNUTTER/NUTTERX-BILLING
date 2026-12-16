@@ -44,19 +44,24 @@ app.get('/api/public/isp/:slug', async (req, res) => {
   res.json({ name: isp.name, link: ispLink(isp.username) });
 });
 
-// The WiFi sign-in page, filled in before it is sent
+// The WiFi sign-in page, filled in before it is sent. If the database is slow, the page is sent
+// without the data after three seconds and fetches it itself, with retries, so it never hangs.
+const later = (ms) => new Promise((resolve) => setTimeout(() => resolve('slow'), ms));
 app.get('/portal.html', async (req, res) => {
   res.set('Cache-Control', 'no-store').type('html');
   const { r, mac, preview } = req.query;
+  let portalPage;
+  try { portalPage = require('./portal-page'); } catch (err) { console.error(err.message); return res.status(500).send('The WiFi page could not be loaded.'); }
+  if (preview !== undefined || !r) return res.send(portalPage());
   try {
-    const portalPage = require('./portal-page'); // loaded on first use, so a problem here cannot stop other pages
-    if (preview !== undefined || !r) return res.send(portalPage());
-    await connect();
-    const offer = await require('./routes/portal').pageData(r, mac);
+    const work = (async () => { await connect(); return require('./routes/portal').pageData(r, mac); })();
+    work.catch(() => {});
+    const offer = await Promise.race([work, later(3000)]);
+    if (offer === 'slow') return res.send(portalPage());
     res.send(portalPage(offer || { error: 'This WiFi portal is not available' }));
   } catch (err) {
     console.error(err.message);
-    res.send(portalPage({ error: 'The WiFi page could not be loaded. Try again in a moment.' }));
+    res.send(portalPage()); // the page tries again by itself
   }
 });
 

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.9
+- WiFi page can no longer hang: the server sends it within 3 seconds even if the database is slow and the page fetches its data itself, with retries and a Try again button; every request times out after 20 seconds; "Connecting you" gives up after 40 seconds
+- Automatic reconnect waits until the router has accepted the login before moving the phone on, so it cannot loop
 - Page addresses for scripts and styles now change automatically with their content, so browsers never keep an old copy after an update
 - Fixed: users whose time ran out could be stuck on the loading screen; the page no longer waits for cleanup
 - Captive portal is sent as one ready-made page: no loading screen; the router's login page jumps to it directly

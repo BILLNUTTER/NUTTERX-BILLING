@@ -119,7 +119,8 @@ async function start(button, path, body) {
   try {
     const session = await post(path, body);
     // the router needs a few seconds to pick up a reconnect
-    follow(session, path === 'reconnect' && session.status === 'active' ? 8000 : 0);
+    follow(session);
+    if (path === 'reconnect' && session.status === 'active') settle(session, 0);
   } catch (err) { home(err.message); }
 }
 
@@ -133,13 +134,17 @@ const clock = (secs) => {
 };
 
 // leaveAfter (ms) is set only right after connecting, so reopening this page just shows the time left
+let waitingSince = 0;
 function follow(s, leaveAfter = 0) {
   if (s.status === 'pending') {
+    waitingSince ||= Date.now();
+    if (Date.now() - waitingSince > 40000) { waitingSince = 0; return home('The router did not answer. Please try again.'); }
     card('<div class="spin"></div><h2>Connecting you…</h2><p class="muted">This takes a few seconds.</p>');
     leave = setTimeout(async () => {
       try { follow(await api(`/portal/${key}/session/${s.id}`), 3000); } catch { follow(s); }
     }, 1500);
   } else if (s.status === 'active') {
+    waitingSince = 0;
     // use the server's clock so a wrong phone clock does not matter
     const end = Date.now() + (new Date(s.expiresAt) - new Date(s.now));
     card(`<div class="tick">✓</div><h2>Connected successfully</h2><p class="muted">${esc(s.packageName)}</p>
@@ -161,7 +166,32 @@ function follow(s, leaveAfter = 0) {
       if (leaveAfter) leave = setTimeout(() => location.assign(onlineUrl), leaveAfter);
     }
   } else {
+    waitingSince = 0;
     home(s.status === 'failed' ? 'Could not connect. Please try again.' : 'Your session has ended.');
+  }
+}
+
+// The data comes inside the page. If it did not (slow database), ask for it, again and again if needed.
+function begin() {
+  paint();
+  const { session } = info;
+  // a connection whose time is over is not a connection: show the packages
+  const over = session && session.status === 'active' && new Date(session.expiresAt) <= new Date(session.now);
+  if (!session || over) home();
+  else if (session.status === 'active' && device) resume(session);
+  else follow(session);
+}
+
+async function fetchOffer(tries = 0) {
+  card('<div class="spin"></div><h2>Opening the WiFi page…</h2>');
+  try {
+    info = await api(`/portal/${key}${mac ? `?mac=${encodeURIComponent(mac)}` : ''}`);
+    begin();
+  } catch (err) {
+    if (err.status === 404) return card(`<p>${esc(err.message)}</p>`);
+    if (tries < 2) return setTimeout(() => fetchOffer(tries + 1), 1500);
+    card(`<h2>Could not open the WiFi page</h2><p class="muted">Check that you are connected to the WiFi network.</p><button id="retry">Try again</button>`);
+    $('#retry').onclick = () => fetchOffer();
   }
 }
 
@@ -177,13 +207,11 @@ if (preview) {
   card(`<p>${esc(window.OFFER.error)}</p>`);
 } else if (window.OFFER) {
   info = window.OFFER;
-  paint();
-  const { session } = info;
-  // a connection whose time is over is not a connection: show the packages
-  const over = session && session.status === 'active' && new Date(session.expiresAt) <= new Date(session.now);
-  if (!session || over) home();
-  else if (session.status === 'active' && device) resume(session);
-  else follow(session);
+  begin();
+} else if (q.get('r')) {
+  fetchOffer();
+} else {
+  card('<p>Join the WiFi network, then open any website to reach this page.</p>');
 }
 
 // Someone with time left is put back online by itself
@@ -195,8 +223,18 @@ function resume(session) {
     sessionStorage.setItem(stamp, Date.now());
   } catch { /* storage off */ }
   if (recently) return follow(session);
-  follow(session, 9000); // the router needs a few seconds, then the phone moves on
-  post('reconnect', {}).catch((err) => { clearTimeout(leave); home(err.message); });
+  follow(session);
+  post('reconnect', {}).then((fresh) => settle(fresh, 0)).catch((err) => home(err.message));
+}
+
+// Wait until the router has taken the instruction, then let the phone move on. Never longer than 25 seconds.
+function settle(s, waited) {
+  if (!$('#left')) return; // the customer chose something else
+  if (!s.queued) { leave = setTimeout(() => location.assign(onlineUrl), 1500); return; }
+  if (waited > 25000) return; // stay here: the time left and a Reconnect button are shown
+  leave = setTimeout(async () => {
+    try { settle(await api(`/portal/${key}/session/${s.id}`), waited + 1500); } catch { settle(s, waited + 1500); }
+  }, 1500);
 }
 
 // Whatever goes wrong, the screen is never left empty
