@@ -64,12 +64,12 @@ const ispViews = (call, me, reload, repaint) => {
     if (location.hash.startsWith('#/user/')) location.hash = '#/active'; else reload();
   };
   const sessionRows = (sessions) => sessions.map((s) => [
-    s.person ? `${userLink('hotspot', s._id, s.person)}<br><span class="muted">${esc(s.mac)}</span>` : userLink('hotspot', s._id, s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
+    userLink('hotspot', s._id, s.person || s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.expiresAt),
     actionButton('Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' })
       + actionButton(s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked })
       + actionButton('Delete', 'removeUser', { mac: s.mac }, true),
   ]);
-  const sessionHead = ['Device', 'IP', 'Package', 'Router', 'Status', 'Started', 'Ends', ''];
+  const sessionHead = ['User', 'IP', 'Package', 'Router', 'Status', 'Ends', ''];
   const kick = async ({ id }) => { await call(`/sessions/${id}/disconnect`, { method: 'POST' }); toast('Disconnected'); await reload(); };
   const block = async (mac, on) => { await call('/customers/block', { method: 'POST', body: { mac, block: on } }); toast(on ? 'Device blocked' : 'Device unblocked'); reload(); };
 
@@ -490,7 +490,7 @@ const ispViews = (call, me, reload, repaint) => {
       async render() {
         const { customers } = await call('/customers');
         return panel('Customers', table(['Device', 'IP', 'Visits', 'Last package', 'First seen', 'Last seen', 'Status', ''], customers.map((c) => [
-          `${c.person ? `<b>${esc(c.person)}</b><br><span class="muted">${esc(c.mac)}</span>` : esc(c.mac)}${c.macs.length > 1 ? ` <span class="muted">+${c.macs.length - 1}</span>` : ''}`, esc(c.ip || '-'), c.visits, esc(c.lastPackage || '-'), when(c.firstSeen), when(c.lastSeen),
+          `${c.id ? userLink('hotspot', c.id, c.person || c.mac) : esc(c.person || c.mac)}${c.macs.length > 1 ? ` <span class="muted">+${c.macs.length - 1}</span>` : ''}`, esc(c.ip || '-'), c.visits, esc(c.lastPackage || '-'), when(c.firstSeen), when(c.lastSeen),
           c.blocked ? badge('blocked', 'off') : c.online ? badge('online', 'on') : badge('offline'),
           (c.blocked ? actionButton('Resume', 'unblock', { mac: c.macs.join(',') }) : actionButton('Suspend', 'block', { mac: c.macs.join(',') }, true))
             + (c.visits ? actionButton('Delete', 'removeUser', { mac: c.macs.join(',') }, true) : ''),

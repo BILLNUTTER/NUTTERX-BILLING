@@ -1,5 +1,9 @@
 // What changed in each version, newest first. "all" is shown to everyone.
 const RELEASES = [
+  { version: '0.13', title: 'A more professional look',
+    all: [],
+    isp: ['Fresh, cleaner design across the website, sign-in page and dashboard', 'Lists show each customer\u2019s name; the device address is inside the profile', 'Tap anywhere on a user\u2019s row to open their profile'],
+    admin: ['Landing page rebuilt with dashboard preview, customer profile preview, support cards and a fuller footer', 'Users and Customers lists show name, else device name, else the customer\u2019s username'] },
   { version: '0.12', title: 'Simpler profiles and router pages',
     all: [],
     isp: ['Customers are shown by their name, with the device address inside the profile', 'Edit any detail of a customer on its own, one at a time', 'Router settings have their own page, and you are taken there as soon as a router links', 'The Routers page shows only live performance and analytics'],

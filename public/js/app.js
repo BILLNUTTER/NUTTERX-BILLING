@@ -149,7 +149,7 @@ function shell() {
   app.innerHTML = `<div class="shell"><nav class="side"><a class="logo" href="/"><i>N</i>NUTTERX BILLING</a>${links}
       <div class="who">${role === 'isp' ? `<div class="support"><b>NUTTERX support</b>${SUPPORT}</div>` : ''}<div id="who"></div><button id="out">Sign out</button></div></nav>
     <div class="main">${me?.asAdmin ? `<div class="banner">You are viewing this ISP account as admin. <button class="small" id="back">Return to admin</button></div>` : ''}
-      <header class="top"><h1 id="title"></h1><span class="muted" id="sub"></span></header>
+      <header class="top"><h1 id="title"></h1><span class="chip" id="sub"></span></header>
       <div class="content" id="view"></div></div><div class="shade"></div>
     <nav class="tabbar">${tabs}<button type="button" id="menu">${icon('list')}<span>More</span></button></nav></div>`;
   whoami();
@@ -158,7 +158,7 @@ function shell() {
 function whoami() {
   const name = role === 'staff' ? 'Administrator' : me.name;
   $('#who').textContent = name;
-  $('#sub').textContent = role === 'staff' ? 'NUTTERX admin' : name;
+  $('#sub').innerHTML = `<i>${esc(name.trim().charAt(0).toUpperCase() || 'N')}</i>${esc(role === 'staff' ? 'NUTTERX admin' : name)}`;
 }
 
 const route = () => {
@@ -247,6 +247,13 @@ async function busy(button, work) {
   try { await work(); } catch (err) { toast(err.message, true); } finally { button?.classList.remove('busy'); }
 }
 
+// tapping anywhere on a user's row opens their profile
+app.addEventListener('click', (e) => {
+  const row = e.target.closest('#view tbody tr');
+  if (!row || e.target.closest('a,button,input,select,label,textarea')) return;
+  const link = row.querySelector('a[href^="#/user/"]');
+  if (link) location.hash = link.getAttribute('href').slice(1);
+});
 app.addEventListener('click', async (e) => {
   if (e.target.closest('#out')) return logout();
   if (e.target.closest('#menu')) return $('.shell').classList.toggle('open');

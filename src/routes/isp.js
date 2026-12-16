@@ -49,13 +49,15 @@ const whoIs = (accounts, routers) => {
   const byMac = new Map();
   for (const r of routers) for (const h of r.hosts || []) byMac.set(h.mac, h.name);
   const typed = new Map(accounts.filter((a) => a.name).flatMap((a) => a.macs.map((m) => [m, a.name])));
-  return (mac) => typed.get(mac) || byMac.get(mac) || '';
+  const login = new Map(accounts.flatMap((a) => a.macs.map((m) => [m, a.username])));
+  // typed name, else the device's own name, else the customer's username
+  return (mac) => typed.get(mac) || byMac.get(mac) || login.get(mac) || '';
 };
 
 const sessionList = async (filter, limit = 200, blocked = []) => {
   const [sessions, routers, accounts] = await Promise.all([
     Session.find(filter).sort('-createdAt').limit(limit).select('-password').lean(), Router.find({ isp: filter.isp }),
-    Account.find({ isp: filter.isp }).select('name macs').lean(),
+    Account.find({ isp: filter.isp }).select('name macs username').lean(),
   ]);
   const names = new Map(routers.map((r) => [String(r._id), r.name]));
   const who = whoIs(accounts, routers);
@@ -431,12 +433,12 @@ router.post('/customers/delete', async (req, res) => {
 
 router.get('/customers', async (req, res) => {
   const [sessions, nases, accounts] = await Promise.all([Session.find(mine(req, { status: { $ne: 'failed' } })).sort('-createdAt').lean(),
-    Router.find(mine(req)), Account.find(mine(req)).select('name macs').lean()]);
+    Router.find(mine(req)), Account.find(mine(req)).select('name macs username').lean()]);
   const who = whoIs(accounts, nases);
   const id = clientIds(sessions);
   const map = new Map();
   for (const s of sessions) { // newest first
-    const c = map.get(id(s.mac)) || { mac: s.mac, ip: s.ip, macs: new Set(), visits: 0, lastSeen: s.createdAt, lastPackage: s.packageName, online: false };
+    const c = map.get(id(s.mac)) || { id: s._id, mac: s.mac, ip: s.ip, macs: new Set(), visits: 0, lastSeen: s.createdAt, lastPackage: s.packageName, online: false };
     c.macs.add(s.mac);
     c.visits += 1;
     c.firstSeen = s.createdAt;
@@ -506,7 +508,7 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
   res.json({
     user: {
       title: hotspot ? item.mac : item.name, kind: req.params.kind, id: item.id, macs: hotspot ? macs : [],
-      person: hotspot ? account.name || deviceName : '', deviceName,
+      person: hotspot ? account.name || deviceName || account.username : '', deviceName,
       signIn: account ? { name: account.name, username: account.username, pin: account.pin } : null,
       client: hotspot ? null : { name: item.name, phone: item.phone, location: item.location, username: item.username, password: item.password, createdAt: item.createdAt },
       packageId: String(item.package || ''), blocked: hotspot && macs.some((m) => req.isp.blockedMacs.includes(m)),

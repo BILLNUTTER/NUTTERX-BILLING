@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13
+- New design: landing page (dashboard and profile previews, support cards, full footer), sign-in page and dashboard (cleaner sidebar, top bar with account chip, stat cards, tables)
+- Lists show only the customer's name: typed name, else the device name from the router, else the customer's username. The MAC address is inside the profile
+- Tap anywhere on a user's row to open the profile
+
 ## 0.12
 - Customers are listed by name (their own name, else the device name from the router); the device address (MAC) is inside the profile under Device info
 - Every detail in a profile has its own Edit button: press it, change that one value, Save. Hotspot: name, username, password, package, end time. PPPoE: name, phone, location, username, password, package, end time
