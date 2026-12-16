@@ -1,7 +1,7 @@
 // Public endpoints used by the captive portal
 const router = require('express').Router();
-const { Isp, Package, Voucher, Router, Session, Command } = require('../models');
-const { connect, sweep, isOnline, OPEN } = require('../sessions');
+const { Account, Isp, Package, Voucher, Router, Session, Command } = require('../models');
+const { connect, disconnect, sweep, isOnline, OPEN } = require('../sessions');
 const { log } = require('../lib');
 
 const MAC = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
@@ -119,6 +119,46 @@ router.post('/:key/voucher', async (req, res) => {
   }
   keys.forEach(([k]) => miss(k));
   res.status(404).json({ error: 'That voucher code is wrong or already used' });
+});
+
+// Another device signs in with the username and 4-digit password the ISP gave the customer
+router.post('/:key/signin', async (req, res) => {
+  const d = await checkDevice(req, res);
+  if (!d) return;
+  const keys = [[`${d.nas.id}:${d.mac}`, 8], [d.nas.id, 60]];
+  if (keys.some(([k, max]) => tooMany(k, max))) return res.status(429).json({ error: 'Too many wrong attempts. Try again in 10 minutes.' });
+  const username = String(req.body.username || '').trim().toLowerCase();
+  const pin = String(req.body.pin || '').trim();
+  const account = username && (await Account.findOne({ isp: d.isp._id, username }));
+  if (!account || account.pin !== pin) {
+    keys.forEach(([k]) => miss(k));
+    return res.status(401).json({ error: 'Wrong username or password' });
+  }
+  const parent = await Session.findOne({ isp: d.isp._id, account: account._id, status: 'active', expiresAt: { $gt: new Date() } }).sort('-createdAt');
+  if (!parent) return res.status(404).json({ error: 'This account has no package running. Choose a package instead.' });
+  // this device now belongs to the account
+  for (const other of await Account.find({ isp: d.isp._id, macs: d.mac, _id: { $ne: account._id } })) {
+    other.macs = other.macs.filter((m) => m !== d.mac);
+    await other.save();
+  }
+  if (!account.macs.includes(d.mac)) { account.macs.push(d.mac); await account.save(); }
+  if (parent.mac === d.mac) { // the same device, signing in again
+    parent.ip = d.ip;
+    await parent.save();
+    await Command.deleteMany({ session: parent._id });
+    await Command.create({ router: d.nas._id, session: parent._id, type: 'connect' });
+    return res.status(201).json(await view(parent));
+  }
+  const pkg = await Package.findById(parent.package);
+  if (!pkg) return res.status(404).json({ error: 'That package is no longer available' });
+  if (parent.devices > 1) {
+    const others = await Session.countDocuments({ group: parent.group, status: { $in: OPEN }, mac: { $ne: d.mac } });
+    if (others >= parent.devices) return res.status(409).json({ error: `This account is already on ${parent.devices} devices` });
+  } else {
+    await disconnect(parent, 'replaced'); // one device: the package moves to this one
+  }
+  log(d.isp._id, 'portal', `${account.username} signed in on ${d.mac}`);
+  res.status(201).json(await view(await connect({ isp: d.isp, router: d.nas, pkg, mac: d.mac, ip: d.ip, source: 'shared', parent, account })));
 });
 
 // Sign an already paid-for device in again, for example after a router restart

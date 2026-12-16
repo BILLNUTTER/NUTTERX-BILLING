@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const os = require('os');
 const config = require('../config');
-const { Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage } = require('../models');
+const { Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage } = require('../models');
 const { sign, requireRole, safeEqual, loginLimit } = require('../auth');
 const { isOnline, disconnect, OPEN } = require('../sessions');
 const { statement } = require('../billing');
@@ -252,6 +252,7 @@ router.post('/customers/delete', async (req, res) => {
   await Command.deleteMany({ session: { $in: sessions.map((s) => s._id) } });
   for (const s of removals.values()) await Command.create({ router: s.router, type: 'disconnect', username: s.username });
   await Session.deleteMany({ isp: isp._id, mac: { $in: macs } });
+  await Account.deleteMany({ isp: isp._id, macs: { $in: macs } });
   await Usage.deleteMany({ isp: isp._id, username: { $in: macs.map((m) => `nx-${m.replace(/:/g, '').toLowerCase()}`) } });
   log(isp._id, 'admin', `Deleted customer ${macs[0]}`);
   res.json({ ok: true });

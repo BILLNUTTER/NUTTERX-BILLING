@@ -99,11 +99,20 @@ const Session = model('Session', indexed(new Schema({
   devices: { type: Number, default: 1 },
   group: String,    // sessions sharing one purchase
   joinCode: String, // what another device types to join
+  account: { type: Schema.Types.ObjectId, ref: 'Account' }, // the customer's sign-in details
   voucher: { type: Schema.Types.ObjectId, ref: 'Voucher' },
   status: { type: String, enum: ['pending', 'active', 'failed', 'expired', 'disconnected', 'replaced'], default: 'pending' },
   startedAt: Date,
   expiresAt: Date,
 }, opts), { isp: 1, createdAt: -1 }, { status: 1, expiresAt: 1 }, { router: 1, mac: 1 }));
+
+// What a hotspot customer types to sign in on another device. One per customer, made at the first connection.
+const Account = model('Account', indexed(new Schema({
+  isp: ref('Isp'),
+  username: { type: String, required: true },
+  pin: { type: String, required: true }, // 4 digits; the ISP reads it out to the customer
+  macs: [String],
+}, opts), { isp: 1, username: 1 }, { isp: 1, macs: 1 }));
 
 // A home customer on a fixed wire, signing in with PPPoE
 const Client = model('Client', new Schema({
@@ -178,4 +187,4 @@ const Counter = model('Counter', indexed(new Schema({
   samples: { type: [{ _id: false, t: Number, down: Number, up: Number }], default: [] },
 }, opts), { router: 1, username: 1 }));
 
-module.exports = { Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage, Counter };
+module.exports = { Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage, Counter };

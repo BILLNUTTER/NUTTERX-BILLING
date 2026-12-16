@@ -2,9 +2,9 @@
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage, Counter } = require('../models');
+const { Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage, Counter } = require('../models');
 const { sign, requireRole, loginLimit } = require('../auth');
-const { disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN } = require('../sessions');
+const { accountFor, disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN } = require('../sessions');
 const { installCommand, winboxAddress, PORT_NAME } = require('../mikrotik');
 const { hub } = require('../config');
 const usage = require('../usage');
@@ -406,6 +406,7 @@ router.post('/customers/delete', async (req, res) => {
   await Command.deleteMany({ session: { $in: sessions.map((s) => s._id) } });
   for (const s of open.values()) await Command.create({ router: s.router, type: 'disconnect', username: s.username });
   await Session.deleteMany(mine(req, { mac: { $in: macs } }));
+  await Account.deleteMany(mine(req, { macs: { $in: macs } }));
   await Usage.deleteMany(mine(req, { username: { $in: macs.map((m) => `nx-${m.replace(/:/g, '').toLowerCase()}`) } }));
   log(req.isp._id, req.actor, `Deleted customer ${macs[0]}`);
   res.json({ ok: true });
@@ -466,6 +467,13 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
     const id = clientIds(all);
     macs = [...new Set([item.mac, ...all.map((s) => s.mac).filter((m) => id(m) === id(item.mac))])];
   }
+  // the customer's sign-in details for other devices (made now for customers from before)
+  let account = null;
+  if (hotspot) {
+    account = (await Account.findOne(mine(req, { macs: { $in: macs } }))) || (await accountFor(req.isp, item.mac));
+    const missing = macs.filter((m) => !account.macs.includes(m));
+    if (missing.length) { account.macs.push(...missing); await account.save(); }
+  }
   const names = hotspot ? macs.map((m) => `nx-${m.replace(/:/g, '').toLowerCase()}`) : [item.username];
   const [rows, history, pkg] = await Promise.all([
     Usage.find(mine(req, { username: { $in: names } })).sort('-day').limit(200).lean(),
@@ -476,6 +484,7 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
   res.json({
     user: {
       title: hotspot ? item.mac : item.name, kind: req.params.kind, id: item.id, macs: hotspot ? macs : [],
+      signIn: account ? { username: account.username, pin: account.pin } : null,
       packageId: String(item.package || ''), blocked: hotspot && macs.some((m) => req.isp.blockedMacs.includes(m)),
       packageName: hotspot ? item.packageName : pkg?.name, router: nas?.name || '-', ip: item.ip, username: item.username,
       status: hotspot ? item.status : item.suspended ? 'suspended' : item.expiresAt > new Date() ? 'active' : 'expired',

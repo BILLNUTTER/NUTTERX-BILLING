@@ -51,28 +51,30 @@ function fit() {
   if (!packs) return;
   const count = packs.children.length;
   const layout = theme.layout;
-  const gap = layout === 'list' ? (count > 6 ? 7 : 11) : innerWidth < 360 ? 12 : 16; // room between rows and columns
+  const gap = layout === 'list' ? (count > 6 ? 7 : 11) : 12;
   const outer = (el) => el.offsetHeight + parseFloat(getComputedStyle(el).marginTop) + parseFloat(getComputedStyle(el).marginBottom);
   // height left after everything that is not a package
   const others = [...box.children].filter((el) => el.className !== 'middle').concat([...$('.middle').children].filter((el) => el !== packs));
   const free = innerHeight - $('.p-head').offsetHeight - others.reduce((sum, el) => sum + outer(el), 0)
     - parseFloat(getComputedStyle(packs).marginBottom) - ($('.portal>.foot').offsetHeight + 6) - 22;
-  // circles and squares are always three to a row, sized to the screen and the number of rows
+  // circles and squares: three to a row, spread from one edge of the screen to the other.
+  // Only when the screen is short are they made a little smaller, and the page scrolls if still needed.
   const cols = layout === 'list' ? 1 : 3;
   const rows = Math.ceil(count / cols);
-  const width = Math.floor((packs.clientWidth - gap * (cols - 1)) / cols);
-  const tall = Math.floor((free - gap * (rows - 1)) / rows);
-  const between = (low, high) => Math.max(low, Math.min(high, tall));
+  const rowGap = layout === 'list' ? gap : 10;
+  const edge = Math.floor((packs.clientWidth - 2 * 12) / cols); // widest size with a small gap between neighbours
+  const tall = Math.floor((free - rowGap * (rows - 1)) / rows);
   let best;
-  if (layout === 'list') best = { w: packs.clientWidth, h: between(42, 92) };
+  if (layout === 'list') best = { w: packs.clientWidth, h: Math.max(42, Math.min(92, tall)) };
   else if (layout === 'circles') {
-    const d = between(Math.min(width, 96), width); // never too small to read
-    best = { w: d, h: d };
-  } else best = { w: width, h: between(Math.min(width, 76), width) };
+    best = { w: edge, h: edge }; // always the full width; a long list simply scrolls
+  } else best = { w: edge, h: Math.max(Math.min(edge, tall), Math.floor(edge * 0.7)) };
   const font = layout === 'list' ? Math.min(16, best.h * 0.3) : Math.min(19, Math.min(best.w, best.h * 1.2) * 0.116);
   // keep the chosen number per row, also when the packages are smaller than the page is wide
-  packs.style.cssText = `--w:${best.w}px;--h:${best.h}px;--gap:${gap}px;--f:${Math.max(11, font).toFixed(1)}px`;
-  if (layout !== 'list') packs.style.padding = `0 ${Math.max(0, Math.floor((packs.clientWidth - cols * best.w - (cols - 1) * gap) / 2) - 1)}px`;
+  // the space left in each row is shared between the packages, so the row reaches both edges
+  const across = layout === 'list' ? gap : Math.max(8, Math.floor((packs.clientWidth - cols * best.w) / (cols - 1)));
+  packs.style.cssText = `--w:${best.w}px;--h:${best.h}px;--gap:${across}px;--rgap:${rowGap}px;--f:${Math.max(11, font).toFixed(1)}px`;
+  if (count < cols && layout !== 'list') packs.style.setProperty('--gap', `${Math.min(across, 14)}px`); // one or two packages sit together in the middle
 }
 // the keyboard also changes the height; leave the packages alone while someone is typing
 let width = innerWidth;
@@ -97,6 +99,10 @@ function home(message = '') {
     ${p.showVoucher || info.packages.some((x) => x.devices > 1) ? `<form class="pbox" id="voucher"><label>Have a voucher or sharing code?
       <span class="code-row"><input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="Enter code" required>
       <button>Connect</button></span></label></form>` : ''}
+    <form class="pbox" id="signin"><label>Sign in with your username and password
+      <span class="code-row"><input name="username" autocomplete="off" autocapitalize="none" maxlength="20" placeholder="Username" required>
+      <input name="pin" class="pin" inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]{4}" placeholder="4 digits" required>
+      <button>Sign in</button></span></label></form>
     ${!steps.length && info.phone ? `<p class="center muted">Need help? Call ${esc(info.phone)}</p>` : ''}</div>`);
   fit();
 
@@ -109,6 +115,7 @@ function home(message = '') {
       start(b, 'connect', { package: x.id });
     };
   });
+  $('#signin').onsubmit = (e) => { e.preventDefault(); start(e.submitter, 'signin', { username: e.target.elements.username.value, pin: e.target.elements.pin.value }); };
   if ($('#voucher')) $('#voucher').onsubmit = (e) => { e.preventDefault(); start(e.submitter, 'voucher', { code: e.target.elements.code.value }); };
 }
 

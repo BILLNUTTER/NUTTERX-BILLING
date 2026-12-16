@@ -270,6 +270,8 @@ const ispViews = (call, me, reload, repaint) => {
         const { user: u, live, totals, days: rows, history } = await call(`/profile-of/${kind}/${id}`);
         const facts = [['Package', u.packageName || '-'], ['Router', u.router], ...(u.kind === 'hotspot' ? [['IP', u.ip]] : [['PPPoE username', u.username]]),
           ['Started', when(u.startedAt)], ['Ends', when(u.expiresAt)]];
+        const signIn = u.signIn ? panel('Sign-in for another device', `<p class="muted">Give these to the customer. On a new device they open the WiFi page and enter them under “Sign in on this device”.</p>
+          ${table(['', ''], [['Username', `<b>${esc(u.signIn.username)}</b>`], ['Password', `<b>${esc(u.signIn.pin)}</b>`]], '')}`) : '';
         return `<div class="head"><h2><a href="#/${u.kind === 'hotspot' ? 'active' : 'clients'}">← Back</a> / ${esc(u.title)}
             ${u.online ? badge('online', 'on') : badge('offline')} ${statusBadge(u.status)}</h2>
             ${u.kind === 'hotspot' ? `<span><button data-do="edit" data-id="${u.id}" data-kind="hotspot" data-ends="${esc(u.expiresAt || '')}" data-pkg="${esc(u.packageId || '')}">Edit</button>
@@ -278,6 +280,7 @@ const ispViews = (call, me, reload, repaint) => {
           <div class="stats">${stat('Downloaded', bytes(totals.down))}${stat('Uploaded', bytes(totals.up))}${stat('Time online', hours(totals.seconds))}</div>
           ${panel('Live usage', liveGraph(live))}
           ${panel('Details', table(['', ''], facts.map(([k, v]) => [esc(k), esc(v)]), ''))}
+          ${signIn}
           ${panel('Usage by day', table(['Day', 'Package', 'Download', 'Upload', 'Time'],
             rows.map((r) => [esc(r.day), esc(r.packageName || '-'), bytes(r.down), bytes(r.up), hours(r.seconds)]), 'No usage recorded yet.'))}
           ${u.kind === 'hotspot' ? panel('Connections', table(['Package', 'Status', 'Started', 'Ends'],

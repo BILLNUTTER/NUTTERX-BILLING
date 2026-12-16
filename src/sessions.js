@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { Session, Command, Voucher, Client } = require('./models');
+const { Session, Command, Voucher, Client, Account } = require('./models');
 
 const { pollSeconds } = require('./config');
 const ONLINE_MS = Math.max(30, pollSeconds * 4) * 1000;
@@ -17,14 +17,27 @@ async function replace(isp, mac, ip, routerId) {
   }
 }
 
+// The customer's sign-in details: made the first time a device connects, then reused
+async function accountFor(isp, mac) {
+  const found = await Account.findOne({ isp: isp._id, macs: mac });
+  if (found) return found;
+  for (let tries = 0; ; tries++) {
+    const username = `u${crypto.randomInt(10000, 99999)}`;
+    if (tries > 20 || !(await Account.exists({ isp: isp._id, username }))) {
+      return Account.create({ isp: isp._id, username, pin: String(crypto.randomInt(0, 10000)).padStart(4, '0'), macs: [mac] });
+    }
+  }
+}
+
 // Create a session for a device and queue it for the router
-async function connect({ isp, router, pkg, mac, ip, source, voucher, joinCode, parent }) {
+async function connect({ isp, router, pkg, mac, ip, source, voucher, joinCode, parent, account }) {
   await replace(isp, mac, ip, router._id);
+  account ||= await accountFor(isp, mac);
   const session = await Session.create({
     group: parent ? parent.group : crypto.randomBytes(8).toString('hex'),
     joinCode: parent ? parent.joinCode : joinCode || crypto.randomBytes(4).toString('hex').slice(0, 6).toUpperCase(),
     expiresAt: parent?.expiresAt,
-    isp: isp._id, router: router._id, mac, ip,
+    isp: isp._id, router: router._id, mac, ip, account: account._id,
     username: `nx-${mac.replace(/:/g, '').toLowerCase()}`,
     password: crypto.randomBytes(8).toString('hex'),
     package: pkg._id, packageName: pkg.name, price: parent ? 0 : pkg.price, minutes: pkg.minutes,
@@ -93,4 +106,4 @@ async function sweep() {
   for (const c of await Client.find({ live: true, expiresAt: { $lte: new Date() } })) await syncClient(c);
 }
 
-module.exports = { connect, disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN };
+module.exports = { accountFor, connect, disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN };

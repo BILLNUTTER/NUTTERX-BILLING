@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10
+- Every hotspot customer gets a username (u12345) and a 4-digit password when they first connect; the ISP sees them in the user profile
+- "Sign in on this device" on the WiFi page: the package moves to the new device (or joins it, if the package allows more devices)
+- Wrong attempts are limited (8 per device, 60 per router, every 10 minutes)
+- Circles and squares are spread from one side of the screen to the other
+- Customers deleted by an ISP or admin lose their sign-in details too
+
 ## 0.9
 - WiFi page can no longer hang: the server sends it within 3 seconds even if the database is slow and the page fetches its data itself, with retries and a Try again button; every request times out after 20 seconds; "Connecting you" gives up after 40 seconds
 - Automatic reconnect waits until the router has accepted the login before moving the phone on, so it cannot loop

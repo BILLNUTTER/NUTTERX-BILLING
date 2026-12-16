@@ -1,5 +1,9 @@
 // What changed in each version, newest first. "all" is shown to everyone.
 const RELEASES = [
+  { version: '0.10', title: 'Sign-in for another device',
+    all: [],
+    isp: ['Every customer gets a username and 4-digit password, shown in their profile', 'Customers can sign in on a new device with them', 'WiFi page packages spread across the full width'],
+    admin: ['Hotspot customers get sign-in details (accounts), removed with the customer', 'WiFi page fixes: no hanging when the database is slow'] },
   { version: '0.9', title: 'Faster WiFi page, user options, support',
     all: ['Pages open and show their content sooner'],
     isp: ['Customers with time left reconnect by themselves', 'Edit, suspend or delete any user', 'Used vouchers can be deleted'],
