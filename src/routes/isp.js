@@ -44,12 +44,22 @@ const routerView = (r) => ({
   remote: { available: hub.enabled, on: !!r.remote, ready: !!(r.remote && r.wgKey), address: r.remote && hub.enabled ? winboxAddress(r) : null },
   command: installCommand(r), portalPath: `/portal.html?r=${r.portalKey}`,
 });
+// What a customer is called: the name the ISP typed, or else the name their device gave itself
+const whoIs = (accounts, routers) => {
+  const byMac = new Map();
+  for (const r of routers) for (const h of r.hosts || []) byMac.set(h.mac, h.name);
+  const typed = new Map(accounts.filter((a) => a.name).flatMap((a) => a.macs.map((m) => [m, a.name])));
+  return (mac) => typed.get(mac) || byMac.get(mac) || '';
+};
+
 const sessionList = async (filter, limit = 200, blocked = []) => {
-  const [sessions, routers] = await Promise.all([
+  const [sessions, routers, accounts] = await Promise.all([
     Session.find(filter).sort('-createdAt').limit(limit).select('-password').lean(), Router.find({ isp: filter.isp }),
+    Account.find({ isp: filter.isp }).select('name macs').lean(),
   ]);
   const names = new Map(routers.map((r) => [String(r._id), r.name]));
-  return sessions.map((s) => ({ ...s, routerName: names.get(String(s.router)) || '-', blocked: blocked.includes(s.mac) }));
+  const who = whoIs(accounts, routers);
+  return sessions.map((s) => ({ ...s, routerName: names.get(String(s.router)) || '-', blocked: blocked.includes(s.mac), person: who(s.mac) }));
 };
 
 router.get('/me', (req, res) => res.json(meView(req.isp, req.asAdmin)));
@@ -259,7 +269,7 @@ router.get('/clients', async (req, res) => {
 async function readClient(req, existing) {
   const b = req.body;
   const name = String(b.name || '').trim().slice(0, 60);
-  const username = String(existing ? existing.username : b.username || '').trim();
+  const username = String(b.username || existing?.username || '').trim();
   const password = String(b.password || existing?.password || '');
   if (!name) return { error: 'Enter the customer name' };
   if (!USERNAME.test(username)) return { error: 'PPPoE username: 3-32 letters, numbers, dot, dash, underscore or @' };
@@ -293,6 +303,11 @@ router.put('/clients/:id', async (req, res) => {
   if (!client) return;
   const { data, error } = await readClient(req, client);
   if (error) return res.status(400).json({ error });
+  if (data.username !== client.username) { // a new login name: the old one leaves the router
+    if (await Client.exists(mine(req, { username: data.username, _id: { $ne: client._id } }))) return res.status(409).json({ error: 'That PPPoE username is taken' });
+    await Command.deleteMany({ router: client.router, type: 'ppp-remove', username: data.username });
+    await Command.create({ router: client.router, type: 'ppp-remove', username: client.username });
+  }
   Object.assign(client, data);
   if (req.body.expiresAt) {
     const date = new Date(req.body.expiresAt);
@@ -451,6 +466,19 @@ router.post('/customers/block', async (req, res) => {
 });
 
 /* One user's profile with a live usage graph. kind = hotspot (a session) or pppoe (a client) */
+// every device address one hotspot customer has used
+const clientMacs = async (req, item) => {
+  const all = await Session.find(mine(req)).sort('-createdAt').select('mac ip router createdAt').lean();
+  const id = clientIds(all);
+  return [...new Set([item.mac, ...all.map((s) => s.mac).filter((m) => id(m) === id(item.mac))])];
+};
+const accountOf = async (req, item, macs) => {
+  const account = (await Account.findOne(mine(req, { macs: { $in: macs } }))) || (await accountFor(req.isp, item.mac));
+  const missing = macs.filter((m) => !account.macs.includes(m));
+  if (missing.length) { account.macs.push(...missing); await account.save(); }
+  return account;
+};
+
 router.get('/profile-of/:kind/:id', async (req, res) => {
   await sweep();
   const hotspot = req.params.kind === 'hotspot';
@@ -458,22 +486,12 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
   if (!item) return res.status(404).json({ error: 'User not found' });
   // always show the device's newest connection
   if (hotspot) item = (await Session.find(mine(req, { mac: item.mac })).sort('-createdAt').limit(1))[0];
-  const nas = await Router.findOne(mine(req, { _id: item.router }));
+  const [nas, routers] = await Promise.all([Router.findOne(mine(req, { _id: item.router })), Router.find(mine(req))]);
   if (nas) await usage.watch(nas);
-  // every address this client has used
-  let macs = [];
-  if (hotspot) {
-    const all = await Session.find(mine(req)).sort('-createdAt').select('mac ip router createdAt').lean();
-    const id = clientIds(all);
-    macs = [...new Set([item.mac, ...all.map((s) => s.mac).filter((m) => id(m) === id(item.mac))])];
-  }
+  const macs = hotspot ? await clientMacs(req, item) : [];
   // the customer's sign-in details for other devices (made now for customers from before)
-  let account = null;
-  if (hotspot) {
-    account = (await Account.findOne(mine(req, { macs: { $in: macs } }))) || (await accountFor(req.isp, item.mac));
-    const missing = macs.filter((m) => !account.macs.includes(m));
-    if (missing.length) { account.macs.push(...missing); await account.save(); }
-  }
+  const account = hotspot ? await accountOf(req, item, macs) : null;
+  const deviceName = hotspot ? routers.flatMap((r) => r.hosts || []).find((h) => macs.includes(h.mac))?.name || '' : '';
   const names = hotspot ? macs.map((m) => `nx-${m.replace(/:/g, '').toLowerCase()}`) : [item.username];
   const [rows, history, pkg] = await Promise.all([
     Usage.find(mine(req, { username: { $in: names } })).sort('-day').limit(200).lean(),
@@ -484,7 +502,9 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
   res.json({
     user: {
       title: hotspot ? item.mac : item.name, kind: req.params.kind, id: item.id, macs: hotspot ? macs : [],
-      signIn: account ? { username: account.username, pin: account.pin } : null,
+      person: hotspot ? account.name || deviceName : '', deviceName,
+      signIn: account ? { name: account.name, username: account.username, pin: account.pin } : null,
+      client: hotspot ? null : { name: item.name, phone: item.phone, location: item.location, username: item.username, password: item.password, createdAt: item.createdAt },
       packageId: String(item.package || ''), blocked: hotspot && macs.some((m) => req.isp.blockedMacs.includes(m)),
       packageName: hotspot ? item.packageName : pkg?.name, router: nas?.name || '-', ip: item.ip, username: item.username,
       status: hotspot ? item.status : item.suspended ? 'suspended' : item.expiresAt > new Date() ? 'active' : 'expired',
@@ -495,6 +515,23 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
     totals: { down: sum('down'), up: sum('up'), seconds: sum('seconds') },
     days: rows, history,
   });
+});
+
+// The ISP changes a hotspot customer's name and the username and password used on other devices
+router.put('/profile-of/hotspot/:id', async (req, res) => {
+  const item = await Session.findOne(mine(req, { _id: req.params.id }));
+  if (!item) return res.status(404).json({ error: 'User not found' });
+  const name = String(req.body.name || '').trim().slice(0, 60);
+  const username = String(req.body.username || '').trim().toLowerCase();
+  const pin = String(req.body.pin || '').trim();
+  if (!/^[a-z0-9._-]{3,20}$/.test(username)) return res.status(400).json({ error: 'Username: 3-20 letters, numbers, dot, dash or underscore' });
+  if (!/^[A-Za-z0-9]{4,12}$/.test(pin)) return res.status(400).json({ error: 'Password: 4-12 letters or numbers' });
+  const account = await accountOf(req, item, await clientMacs(req, item));
+  if (await Account.exists(mine(req, { username, _id: { $ne: account._id } }))) return res.status(409).json({ error: 'That username is taken by another customer' });
+  Object.assign(account, { name, username, pin });
+  await account.save();
+  log(req.isp._id, req.actor, `Changed sign-in details of ${item.mac}`);
+  res.json({ ok: true });
 });
 
 /* Analytics: who used which package, where, for how long */

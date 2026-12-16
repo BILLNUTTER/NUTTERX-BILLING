@@ -11,7 +11,7 @@ if (!token) {
 
 const bridges = { ether1: '', ether2: 'bridge', ether3: 'bridge', ether4: 'bridge', ether5: 'bridge', wlan1: 'bridge' };
 const report = () => Object.entries(bridges).map(([n, b]) => `P|${n}|${n.startsWith('wlan') ? 'wlan' : 'ether'}|${b}|${n === 'ether1' || n === 'ether2'}`)
-  .concat(`S|${noShare.raw}|${noShare.mangle}`, 'W|ether1', 'I|7.16 (stable)|RB951Ui (simulated)|1d2h|7').join('\n');
+  .concat('N|AA:BB:CC:00:00:02|Brians-iPhone', `S|${noShare.raw}|${noShare.mangle}`, 'W|ether1', 'I|7.16 (stable)|RB951Ui (simulated)|1d2h|7').join('\n');
 
 const noShare = { raw: 0, mangle: 0 }; // hotspot sharing block rules
 const online = new Map(); // key -> counters, to fake traffic

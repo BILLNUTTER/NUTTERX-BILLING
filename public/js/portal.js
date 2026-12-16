@@ -101,7 +101,7 @@ function home(message = '') {
       <button>Connect</button></span></label></form>` : ''}
     <form class="pbox" id="signin"><label>Sign in with your username and password
       <span class="code-row"><input name="username" autocomplete="off" autocapitalize="none" maxlength="20" placeholder="Username" required>
-      <input name="pin" class="pin" inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]{4}" placeholder="4 digits" required>
+      <input name="pin" class="pin" autocomplete="off" autocapitalize="none" maxlength="12" placeholder="Password" required>
       <button>Sign in</button></span></label></form>
     ${!steps.length && info.phone ? `<p class="center muted">Need help? Call ${esc(info.phone)}</p>` : ''}</div>`);
   fit();

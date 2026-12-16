@@ -45,6 +45,8 @@ const reportScript = (router) => `:do {
 :do { :foreach m in=[/interface list member find where list="WAN"] do={ :set d ($d . "W|" . [/interface list member get $m interface] . "\\n") } } on-error={}
 :foreach a in=[/ppp active find] do={ :set d ($d . "A|" . [/ppp active get $a name] . "\\n") }
 :foreach a in=[/ip address find] do={ :set d ($d . "L|" . [/ip address get $a address] . "|" . [/ip address get $a interface] . "\\n") }
+# names that phones and laptops gave themselves when they joined
+:do { :foreach l in=[/ip dhcp-server lease find where host-name!=""] do={ :set d ($d . "N|" . [/ip dhcp-server lease get $l mac-address] . "|" . [/ip dhcp-server lease get $l host-name] . "\\n") } } on-error={}
 :do { :set d ($d . "S|" . [:len [/ip firewall raw find comment="nutterx-noshare"]] . "|" . [:len [/ip firewall mangle find comment="nutterx-noshare"]] . "\\n") } on-error={}
 :set d ($d . "I|" . [/system resource get version] . "|" . [/system resource get board-name] . "|" . [/system resource get uptime] . "|" . [/system resource get cpu-load] . "\\n")
 /tool fetch url="${publicUrl}/api/router/report/${router.token}" http-method=post http-data=$d output=none

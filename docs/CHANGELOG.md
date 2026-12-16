@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11
+- Hotspot customer profile: name, username and password editable (password 4-12 letters or numbers)
+- The router reports DHCP host names; they show as the device name in the user list and profile
+- PPPoE profile shows every detail (name, phone, location, username, password) and can edit all of them, including the username
+- What's new for ISPs lists new features only
+
 ## 0.10
 - Every hotspot customer gets a username (u12345) and a 4-digit password when they first connect; the ISP sees them in the user profile
 - "Sign in on this device" on the WiFi page: the package moves to the new device (or joins it, if the package allows more devices)

@@ -73,6 +73,7 @@ const Router = model('Router', new Schema({
   remote: { type: Boolean, default: false },      // remote Winbox tunnel requested
   tunnelIndex: Number,
   wgKey: String,
+  hosts: { type: [{ _id: false, mac: String, name: String }], default: [] }, // device names the router knows (from DHCP)
   reportedAt: Date,
   usageAt: Date,
   watchUntil: Date, // someone is looking at a live graph
@@ -111,6 +112,7 @@ const Account = model('Account', indexed(new Schema({
   isp: ref('Isp'),
   username: { type: String, required: true },
   pin: { type: String, required: true }, // 4 digits; the ISP reads it out to the customer
+  name: { type: String, default: '' }, // the customer's name, if the ISP has entered one
   macs: [String],
 }, opts), { isp: 1, username: 1 }, { isp: 1, macs: 1 }));
 

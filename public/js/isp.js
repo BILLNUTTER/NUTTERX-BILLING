@@ -30,6 +30,7 @@ const ispViews = (call, me, reload, repaint) => {
   const userLink = (kind, id, text) => `<a href="#/user/${kind}/${id}">${esc(text)}</a>`;
   // Edit a user: package and expiry. Adding time is a quick way to set the expiry.
   let hotspotPackages = [];
+  let profileUser = null;
   function editForm({ title, path, method = 'PUT', ends, packages: list, current, extra = [] }) {
     const local = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     const from = () => Math.max(Date.now(), new Date(ends || 0).getTime());
@@ -62,7 +63,7 @@ const ispViews = (call, me, reload, repaint) => {
     if (location.hash.startsWith('#/user/')) location.hash = '#/active'; else reload();
   };
   const sessionRows = (sessions) => sessions.map((s) => [
-    userLink('hotspot', s._id, s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
+    `${userLink('hotspot', s._id, s.mac)}${s.person ? `<br><span class="muted">${esc(s.person)}</span>` : ''}`, esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
     actionButton('Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' })
       + actionButton(s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked })
       + actionButton('Delete', 'removeUser', { mac: s.mac }, true),
@@ -167,7 +168,7 @@ const ispViews = (call, me, reload, repaint) => {
     modal(c ? `Edit ${c.name}` : 'New PPPoE client', [
       { name: 'name', label: 'Customer name', value: c?.name, required: true, wide: true },
       { name: 'phone', label: 'Phone', value: c?.phone }, { name: 'location', label: 'Location / house', value: c?.location },
-      ...(c ? [] : [{ name: 'username', label: 'PPPoE username', required: true, autocomplete: 'off' }]),
+      { name: 'username', label: 'PPPoE username', value: c?.username, required: true, autocomplete: 'off' },
       { name: 'password', label: 'PPPoE password', value: c?.password, required: true, autocomplete: 'off' },
       { name: 'package', label: 'Package', value: c?.package, options: plans.map((p) => [p.id, `${p.name} (${money(p.price, me().currency)})`]) },
       ...(c ? [{ name: 'add', label: 'Add time', value: '', options: [['', 'No change'], ['1440', '1 day'], ['10080', '1 week'], ['43200', '30 days'], ['86400', '60 days']] },
@@ -265,22 +266,62 @@ const ispViews = (call, me, reload, repaint) => {
     },
     user: {
       hidden: true, parent: 'active', title: 'User profile', live: true,
-      actions: { removeUser, suspend: suspendUser, edit: ({ id, kind, ends, pkg }) => (kind === 'pppoe' ? clientForm(clientData?.clients.find((c) => c._id === id)) : editSession({ id, ends, pkg })) },
+      actions: {
+        removeUser,
+        suspend: (d) => (d.mac ? suspendUser(d) : call(`/clients/${d.id}/suspend`, { method: 'POST', body: { suspended: d.value === 'true' } }).then(reload)),
+        async removeClient({ id }) {
+          if (!(await ask('Delete this home client and remove the login from the router?', 'Delete client', true))) return;
+          await call(`/clients/${id}`, { method: 'DELETE' });
+          toast('Client deleted');
+          location.hash = '#/clients';
+        },
+        async edit({ id, kind, ends, pkg }) {
+          if (kind !== 'pppoe') return editSession({ id, ends, pkg });
+          clientData = await call('/clients');
+          clientForm(clientData.clients.find((c) => c._id === profileUser.id));
+        },
+        editLogin() {
+          const u = profileUser;
+          modal('Edit customer', [
+            { name: 'name', label: 'Customer name', value: u.signIn.name, wide: true },
+            { name: 'username', label: 'Username', value: u.signIn.username, required: true, autocomplete: 'off' },
+            { name: 'pin', label: 'Password (4-12 letters or numbers)', value: u.signIn.pin, required: true, autocomplete: 'off' },
+          ], 'Save', async (body) => {
+            await call(`/profile-of/hotspot/${u.id}`, { method: 'PUT', body });
+            toast('Saved');
+            reload();
+          });
+        },
+      },
       async render(kind, id) {
         const { user: u, live, totals, days: rows, history } = await call(`/profile-of/${kind}/${id}`);
-        const facts = [['Package', u.packageName || '-'], ['Router', u.router], ...(u.kind === 'hotspot' ? [['IP', u.ip]] : [['PPPoE username', u.username]]),
+        profileUser = u;
+        const facts = [['Package', u.packageName || '-'], ['Router', u.router], ...(u.kind === 'hotspot' ? [['IP', u.ip]] : []),
           ['Started', when(u.startedAt)], ['Ends', when(u.expiresAt)]];
-        const signIn = u.signIn ? panel('Sign-in for another device', `<p class="muted">Give these to the customer. On a new device they open the WiFi page and enter them under “Sign in on this device”.</p>
-          ${table(['', ''], [['Username', `<b>${esc(u.signIn.username)}</b>`], ['Password', `<b>${esc(u.signIn.pin)}</b>`]], '')}`) : '';
-        return `<div class="head"><h2><a href="#/${u.kind === 'hotspot' ? 'active' : 'clients'}">← Back</a> / ${esc(u.title)}
+        // who the customer is, and the details they sign in with
+        const person = u.kind === 'hotspot'
+          ? panel('Customer', `${table(['', ''], [
+            ['Name', u.signIn?.name ? esc(u.signIn.name) : '<span class="muted">Not set</span>'],
+            ['Device name', u.deviceName ? esc(u.deviceName) : '<span class="muted">Not known yet. Shown once the router has seen the device.</span>'],
+            ['Device address', esc(u.macs.join(', '))],
+            ['Username', `<b>${esc(u.signIn.username)}</b>`], ['Password', `<b>${esc(u.signIn.pin)}</b>`]], '')}
+            <p class="muted">The customer enters the username and password on the WiFi page of a new device.</p>`,
+          '<button data-do="editLogin">Edit name, username and password</button>')
+          : panel('Customer', table(['', ''], [
+            ['Name', esc(u.client.name)], ['Phone', esc(u.client.phone || '-')], ['Location', esc(u.client.location || '-')],
+            ['PPPoE username', `<b>${esc(u.client.username)}</b>`], ['PPPoE password', `<b>${esc(u.client.password)}</b>`],
+            ['Added', when(u.client.createdAt)]], ''), '<button data-do="edit" data-kind="pppoe">Edit all details</button>');
+        return `<div class="head"><h2><a href="#/${u.kind === 'hotspot' ? 'active' : 'clients'}">← Back</a> / ${esc(u.person || u.title)}${u.person && u.kind === 'hotspot' ? ` <span class="muted">${esc(u.title)}</span>` : ''}
             ${u.online ? badge('online', 'on') : badge('offline')} ${statusBadge(u.status)}</h2>
-            ${u.kind === 'hotspot' ? `<span><button data-do="edit" data-id="${u.id}" data-kind="hotspot" data-ends="${esc(u.expiresAt || '')}" data-pkg="${esc(u.packageId || '')}">Edit</button>
+            ${u.kind === 'hotspot' ? `<span><button data-do="edit" data-id="${u.id}" data-kind="hotspot" data-ends="${esc(u.expiresAt || '')}" data-pkg="${esc(u.packageId || '')}">Edit package</button>
             <button class="ghost" data-do="suspend" data-mac="${esc(u.macs.join(','))}" data-on="${!u.blocked}">${u.blocked ? 'Resume' : 'Suspend'}</button>
-            <button class="ghost danger" data-do="removeUser" data-mac="${esc(u.macs.join(','))}">Delete</button></span>` : ''}</div>
+            <button class="ghost danger" data-do="removeUser" data-mac="${esc(u.macs.join(','))}">Delete</button></span>`
+            : `<span><button data-do="suspend" data-id="${u.id}" data-value="${u.status !== 'suspended'}" class="ghost">${u.status === 'suspended' ? 'Resume' : 'Suspend'}</button>
+            <button class="ghost danger" data-do="removeClient" data-id="${u.id}">Delete</button></span>`}</div>
+          ${person}
           <div class="stats">${stat('Downloaded', bytes(totals.down))}${stat('Uploaded', bytes(totals.up))}${stat('Time online', hours(totals.seconds))}</div>
           ${panel('Live usage', liveGraph(live))}
-          ${panel('Details', table(['', ''], facts.map(([k, v]) => [esc(k), esc(v)]), ''))}
-          ${signIn}
+          ${panel('Package and time', table(['', ''], facts.map(([k, v]) => [esc(k), esc(v)]), ''))}
           ${panel('Usage by day', table(['Day', 'Package', 'Download', 'Upload', 'Time'],
             rows.map((r) => [esc(r.day), esc(r.packageName || '-'), bytes(r.down), bytes(r.up), hours(r.seconds)]), 'No usage recorded yet.'))}
           ${u.kind === 'hotspot' ? panel('Connections', table(['Package', 'Status', 'Started', 'Ends'],

@@ -128,7 +128,7 @@ router.post('/:key/signin', async (req, res) => {
   const keys = [[`${d.nas.id}:${d.mac}`, 8], [d.nas.id, 60]];
   if (keys.some(([k, max]) => tooMany(k, max))) return res.status(429).json({ error: 'Too many wrong attempts. Try again in 10 minutes.' });
   const username = String(req.body.username || '').trim().toLowerCase();
-  const pin = String(req.body.pin || '').trim();
+  const pin = String(req.body.pin || '').trim().slice(0, 12);
   const account = username && (await Account.findOne({ isp: d.isp._id, username }));
   if (!account || account.pin !== pin) {
     keys.forEach(([k]) => miss(k));
