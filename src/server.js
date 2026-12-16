@@ -62,8 +62,12 @@ app.get('/portal.html', async (req, res) => {
 
 /* Pages. They are read once; reading them this way also makes hosts such as Vercel include them. */
 const pub = path.join(__dirname, '..', 'public');
-const home = fs.readFileSync(path.join(__dirname, '..', 'public', 'home.html'), 'utf8');
-const dashboard = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.html'), 'utf8');
+// Scripts and styles are cached for a year, so their address changes whenever their content does
+const stamp = require('crypto').createHash('md5').update(['css/style.css', 'css/home.css', 'css/portal.css', 'js/common.js', 'js/ui.js', 'js/isp.js', 'js/staff.js', 'js/app.js', 'js/themes.js', 'js/releases.js', 'js/home.js']
+  .map((f) => fs.readFileSync(path.join(__dirname, '..', 'public', ...f.split('/')), 'utf8')).join('')).digest('hex').slice(0, 8);
+const versioned = (html) => html.replace(/\?v=[0-9.]+/g, `?v=${stamp}`);
+const home = versioned(fs.readFileSync(path.join(__dirname, '..', 'public', 'home.html'), 'utf8'));
+const dashboard = versioned(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.html'), 'utf8'));
 // pages hold nothing private, so the host may keep them ready near visitors until the next deployment
 const EDGE = 'public, max-age=0, s-maxage=86400, stale-while-revalidate=86400';
 const sendDashboard = (res, slug = '') => res.set('Cache-Control', EDGE).type('html').send(dashboard.replace('name="isp" content=""', `name="isp" content="${slug}"`));

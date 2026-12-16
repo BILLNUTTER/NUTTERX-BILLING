@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9
+- Page addresses for scripts and styles now change automatically with their content, so browsers never keep an old copy after an update
 - Fixed: users whose time ran out could be stuck on the loading screen; the page no longer waits for cleanup
 - Captive portal is sent as one ready-made page: no loading screen; the router's login page jumps to it directly
 - Customers with an active package are reconnected automatically
