@@ -135,3 +135,7 @@ details p{margin:8px 0 0}
 .signin a{display:block;font-weight:700;word-break:break-all}
 
 .support{font-size:13px;line-height:1.7}.side .support{margin-bottom:12px}.side .support b{display:block;color:#fff}.side .support a{color:#7fe0bd}
+
+/* one detail edited on its own */
+.inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.inline input, .inline select { flex: 1 1 160px; min-width: 0; }

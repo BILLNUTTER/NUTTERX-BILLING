@@ -1,4 +1,4 @@
-# NUTTERX BILLING SYSTEM (version 0.11)
+# NUTTERX BILLING SYSTEM (version 0.12)
 
 Hotspot billing for internet providers using MikroTik routers.
 Node.js + Express + MongoDB backend, plain JavaScript frontend (no build step).
@@ -26,7 +26,7 @@ You need a `.env` file first. Copy `.env.example` to `.env`, or reuse the one fr
 4. Run `npm install`, then `npm start`. On Vercel, upload or push this version and redeploy; see [Hosting on Vercel](docs/VERCEL.md).
 
 Your data stays in the database. A router linked earlier keeps working and does not need the command again.
-To choose its ports, open Routers → Change ports.
+After the router links you are taken to its settings page to choose ports (later: Routers → Change router settings).
 In the admin portal, create your billing packages and assign them to existing ISPs.
 
 ## Documentation

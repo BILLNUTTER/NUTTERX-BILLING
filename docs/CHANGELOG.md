@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12
+- Customers are listed by name (their own name, else the device name from the router); the device address (MAC) is inside the profile under Device info
+- Every detail in a profile has its own Edit button: press it, change that one value, Save. Hotspot: name, username, password, package, end time. PPPoE: name, phone, location, username, password, package, end time
+- Router settings moved to their own page (Routers → Change router settings): ports, hotspot sharing, Winbox access, captive portal preview, re-provision and delete
+- After a router links, the ISP is taken to its settings page to choose ports; Save and apply returns to Routers
+- The Routers page shows only live router performance, with a button to the router's analytics
+
 ## 0.11
 - Hotspot customer profile: name, username and password editable (password 4-12 letters or numbers)
 - The router reports DHCP host names; they show as the device name in the user list and profile

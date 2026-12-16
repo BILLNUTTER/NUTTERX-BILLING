@@ -51,7 +51,7 @@ A new connection from a device replaces its old one, including any time left.
 Each code works once. If the router never connects the device, the code becomes usable again.
 
 ## Home customers (PPPoE)
-1. Routers → Change ports: tick **PPPoE** on the port that goes to homes.
+1. Routers → Change router settings → Ports: tick **PPPoE** on the port that goes to homes.
 2. Packages → New package → **PPPoE**, for example 1 month at 10 Mbps.
 3. PPPoE clients → **New client**: name, username, password, package, router.
 4. Set the customer's home router to PPPoE with that username and password.

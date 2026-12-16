@@ -18,7 +18,7 @@
 - A PPPoE-only port gives no internet until the customer signs in.
 - Do not tick the port you manage the router through. The port with the billing server is detected and left alone
   (shown as **not applied**).
-- Re-provision shows the link command again, for example after a router reset. Then use Change ports → Save and apply.
+- Re-provision shows the link command again, for example after a router reset. Then open Change router settings and use Save and apply.
 
 The router needs internet on its WAN port (usually `ether1`).
 

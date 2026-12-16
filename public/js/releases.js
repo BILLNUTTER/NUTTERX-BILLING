@@ -1,5 +1,9 @@
 // What changed in each version, newest first. "all" is shown to everyone.
 const RELEASES = [
+  { version: '0.12', title: 'Simpler profiles and router pages',
+    all: [],
+    isp: ['Customers are shown by their name, with the device address inside the profile', 'Edit any detail of a customer on its own, one at a time', 'Router settings have their own page, and you are taken there as soon as a router links', 'The Routers page shows only live performance and analytics'],
+    admin: ['Profile edits are partial (name, username, password, phone, location, package, expiry one at a time)', 'Routers page redirects to the router settings when a waiting router reports for the first time'] },
   { version: '0.11', title: 'Customer details',
     all: [],
     isp: ['Edit a hotspot customer\u2019s name, username and password', 'Device names from your MikroTik shown next to each customer', 'PPPoE profiles show every detail, and all of them can be edited'],

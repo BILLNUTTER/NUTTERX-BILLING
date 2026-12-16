@@ -268,15 +268,17 @@ router.get('/clients', async (req, res) => {
 
 async function readClient(req, existing) {
   const b = req.body;
-  const name = String(b.name || '').trim().slice(0, 60);
+  const has = (k) => b[k] !== undefined;
+  const name = String(has('name') ? b.name : existing?.name || '').trim().slice(0, 60);
   const username = String(b.username || existing?.username || '').trim();
   const password = String(b.password || existing?.password || '');
   if (!name) return { error: 'Enter the customer name' };
   if (!USERNAME.test(username)) return { error: 'PPPoE username: 3-32 letters, numbers, dot, dash, underscore or @' };
   if (!PASSWORD.test(password)) return { error: 'PPPoE password: 4-32 letters, numbers or . _ - @ #' };
-  const pkg = await Package.findOne(mine(req, { _id: b.package, type: 'pppoe' }));
+  const pkg = await Package.findOne(mine(req, { _id: b.package || existing?.package, type: 'pppoe' }));
   if (!pkg) return { error: 'Choose a PPPoE package' };
-  return { pkg, data: { name, username, password, package: pkg._id, phone: String(b.phone || '').slice(0, 30), location: String(b.location || '').slice(0, 80) } };
+  return { pkg, data: { name, username, password, package: pkg._id,
+    phone: String(has('phone') ? b.phone : existing?.phone || '').slice(0, 30), location: String(has('location') ? b.location : existing?.location || '').slice(0, 80) } };
 }
 
 router.post('/clients', async (req, res) => {
@@ -428,7 +430,9 @@ router.post('/customers/delete', async (req, res) => {
 });
 
 router.get('/customers', async (req, res) => {
-  const sessions = await Session.find(mine(req, { status: { $ne: 'failed' } })).sort('-createdAt').lean();
+  const [sessions, nases, accounts] = await Promise.all([Session.find(mine(req, { status: { $ne: 'failed' } })).sort('-createdAt').lean(),
+    Router.find(mine(req)), Account.find(mine(req)).select('name macs').lean()]);
+  const who = whoIs(accounts, nases);
   const id = clientIds(sessions);
   const map = new Map();
   for (const s of sessions) { // newest first
@@ -441,7 +445,7 @@ router.get('/customers', async (req, res) => {
   }
   const known = new Set(sessions.map((s) => s.mac));
   for (const mac of req.isp.blockedMacs) if (!known.has(mac)) map.set(mac, { mac, macs: new Set([mac]), visits: 0 });
-  res.json({ customers: [...map.values()].map((c) => ({ ...c, macs: [...c.macs], blocked: [...c.macs].some((m) => req.isp.blockedMacs.includes(m)) })) });
+  res.json({ customers: [...map.values()].map((c) => ({ ...c, macs: [...c.macs], person: [...c.macs].map(who).find(Boolean) || '', blocked: [...c.macs].some((m) => req.isp.blockedMacs.includes(m)) })) });
 });
 
 // mac may be a comma separated list: every address one client has used
@@ -521,12 +525,13 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
 router.put('/profile-of/hotspot/:id', async (req, res) => {
   const item = await Session.findOne(mine(req, { _id: req.params.id }));
   if (!item) return res.status(404).json({ error: 'User not found' });
-  const name = String(req.body.name || '').trim().slice(0, 60);
-  const username = String(req.body.username || '').trim().toLowerCase();
-  const pin = String(req.body.pin || '').trim();
+  const account = await accountOf(req, item, await clientMacs(req, item));
+  const body = req.body;
+  const name = body.name === undefined ? account.name : String(body.name || '').trim().slice(0, 60);
+  const username = body.username === undefined ? account.username : String(body.username || '').trim().toLowerCase();
+  const pin = body.pin === undefined ? account.pin : String(body.pin || '').trim();
   if (!/^[a-z0-9._-]{3,20}$/.test(username)) return res.status(400).json({ error: 'Username: 3-20 letters, numbers, dot, dash or underscore' });
   if (!/^[A-Za-z0-9]{4,12}$/.test(pin)) return res.status(400).json({ error: 'Password: 4-12 letters or numbers' });
-  const account = await accountOf(req, item, await clientMacs(req, item));
   if (await Account.exists(mine(req, { username, _id: { $ne: account._id } }))) return res.status(409).json({ error: 'That username is taken by another customer' });
   Object.assign(account, { name, username, pin });
   await account.save();

@@ -41,4 +41,4 @@ address has not been tested with a real MikroTik walled garden.
 ## Speed
 - Put the Vercel function region and the MongoDB Atlas cluster in the same region (Frankfurt is a good choice for Kenya).
 - The first request after a quiet period is slower, because the app has to start.
-- Routers linked before version 0.9 get the direct login page after **Change ports → Save and apply**.
+- Routers linked before version 0.9 get the direct login page after **Change router settings → Save and apply**.
