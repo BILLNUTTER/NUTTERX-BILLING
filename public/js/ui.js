@@ -194,12 +194,12 @@ const barChart = (data, keys, fmt = compact) => {
   const grid = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span style="bottom:${f * 100}%">${fmt(max * f)}</span>`).join('');
   const cols = data.map((d, i) => {
     const total = keys.reduce((n, k) => n + (d[k] || 0), 0);
-    const tip = `${d.label}: ${keys.map((k) => `${SERIES[k].name} ${fmt(d[k] || 0)}`).join(', ')}`;
-    return `<div class="col" title="${esc(tip)}"><div class="stack" style="height:${(total / max) * 100}%">${keys.map((k) => (d[k] ? `<i style="flex:${d[k]};background:${SERIES[k].color}"></i>` : '')).join('')}</div>
+    const tip = { label: d.label, total: keys.length > 1 ? fmt(total) : '', rows: keys.map((k) => [SERIES[k].name, SERIES[k].color, fmt(d[k] || 0)]) };
+    return `<div class="col" data-tip="${esc(JSON.stringify(tip))}"><div class="stack" style="height:${(total / max) * 100}%">${keys.map((k) => (d[k] ? `<i style="flex:${d[k]};background:${SERIES[k].color}"></i>` : '')).join('')}</div>
       <small>${i % every === 0 ? esc(d.label) : ''}</small></div>`;
   }).join('');
   const legend = keys.length > 1 ? `<div class="legend">${keys.map((k) => `<span><b style="background:${SERIES[k].color}"></b>${SERIES[k].name}</span>`).join('')}</div>` : '';
-  return `<div class="chart"><div class="axis">${grid}</div><div class="cols" style="--n:${data.length}">${cols}</div></div>${legend}`;
+  return `<div class="chart"><div class="axis">${grid}</div><div class="cols" style="--n:${data.length}">${cols}<i class="spike v"></i><i class="spike h"></i><div class="tip"></div></div></div>${legend}`;
 };
 // parts: [{name, value, color}]
 const ring = (parts, centre, sub) => {
@@ -208,7 +208,7 @@ const ring = (parts, centre, sub) => {
   let off = 0;
   const arcs = total ? parts.filter((p) => p.value).map((p) => {
     const len = (p.value / total) * c;
-    const seg = `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${p.color}" stroke-width="18" stroke-linecap="butt" stroke-dasharray="${Math.max(0, len - 2)} ${c - Math.max(0, len - 2)}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"/>`;
+    const seg = `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${p.color}" stroke-width="18" stroke-linecap="butt" stroke-dasharray="${Math.max(0, len - 2)} ${c - Math.max(0, len - 2)}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"><title>${esc(p.name)}: ${Math.round((p.value / total) * 100)}%</title></circle>`;
     off += len; return seg;
   }).join('') : '';
   return `<div class="ring"><svg viewBox="0 0 140 140" role="img" aria-label="${esc(centre)}"><circle cx="70" cy="70" r="${r}" fill="none" stroke="#e8efec" stroke-width="18"/>${arcs}
@@ -221,3 +221,35 @@ const rankBars = (rows, color = 'var(--accent)') => {
   const max = Math.max(...rows.map((r) => r.value)) || 1;
   return `<ol class="rank">${rows.map((r, i) => `<li><span class="n">${i + 1}</span><div><div class="line"><b>${esc(r.name)}</b><span>${esc(r.text)}</span></div><div class="track"><i style="width:${Math.max(3, (r.value / max) * 100)}%;background:${color}"></i></div></div></li>`).join('')}</ol>`;
 };
+
+/* Chart hover: crosshair lines and one tooltip that follows the nearest column along the whole vertical slice */
+(() => {
+  const hide = (cols) => { cols.classList.remove('hot'); cols.querySelectorAll('.col.on').forEach((c) => c.classList.remove('on')); };
+  const show = (chart, ev) => {
+    const cols = chart.querySelector('.cols'); if (!cols) return;
+    const r = cols.getBoundingClientRect();
+    const items = cols.querySelectorAll('.col'); if (!items.length) return;
+    const x = Math.min(Math.max(ev.clientX - r.left, 0), r.width);
+    const y = Math.min(Math.max(ev.clientY - r.top, 0), r.height);
+    const idx = Math.min(items.length - 1, Math.floor((x / r.width) * items.length));
+    const col = items[idx];
+    items.forEach((c) => c.classList.toggle('on', c === col));
+    let t; try { t = JSON.parse(col.dataset.tip); } catch { return; }
+    const cr = col.getBoundingClientRect();
+    const cx = cr.left - r.left + cr.width / 2;
+    cols.classList.add('hot');
+    cols.style.setProperty('--sx', `${cx}px`); cols.style.setProperty('--sy', `${y}px`);
+    const tip = cols.querySelector('.tip');
+    tip.innerHTML = `<b>${esc(t.label)}</b>${t.rows.map((q) => `<span><i style="background:${q[1]}"></i>${esc(q[0])}<em>${esc(q[2])}</em></span>`).join('')}${t.total ? `<span class="tot">Total<em>${esc(t.total)}</em></span>` : ''}`;
+    const w = tip.offsetWidth;
+    tip.style.left = `${cx + 14 + w > r.width ? Math.max(0, cx - w - 14) : cx + 14}px`;
+    tip.style.top = `${Math.max(0, Math.min(y - 10, r.height - tip.offsetHeight))}px`;
+  };
+  document.addEventListener('pointermove', (ev) => {
+    const chart = ev.target.closest && ev.target.closest('.chart');
+    document.querySelectorAll('.cols.hot').forEach((c) => { if (!chart || !chart.contains(c)) hide(c); });
+    if (chart) show(chart, ev);
+  });
+  document.addEventListener('pointerleave', () => document.querySelectorAll('.cols.hot').forEach(hide), true);
+  document.addEventListener('pointercancel', () => document.querySelectorAll('.cols.hot').forEach(hide));
+})();

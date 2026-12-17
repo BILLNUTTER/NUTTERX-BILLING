@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1
+- Charts: crosshair lines, nearest-column hover along the whole vertical slice, live tooltip with all series and totals
+- Support button shortened to "Contact Support"
+
 ## 0.15
 - Analytics rewritten: revenue, data, payment trend (day/week/month/custom, hotspot/PPPoE/both, per router), revenue mix ring, renewal rate, lifecycle, top 5 packages/clients/downloaders, new clients per month, MikroTik performance
 - Live uptime ticking for routers and active clients

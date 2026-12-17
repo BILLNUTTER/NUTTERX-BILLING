@@ -236,8 +236,8 @@ td:last-child:has(button){text-align:right}
 /* support button */
 .btn.wa{background:#1fa855;gap:9px;box-shadow:0 6px 16px rgba(31,168,85,.3)}
 .btn.wa svg{width:18px;height:18px;flex:none}
-.side .support{margin:0 0 12px}.side .support .btn.wa{width:100%;padding:10px 12px;font-size:13.5px}
-.support-box{margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}.support-box .btn.wa{width:100%}
+.side .support{margin:0 0 12px}.side .support .btn.wa{width:auto;padding:8px 14px;font-size:13px;box-shadow:none}
+.support-box{margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}.support-box .btn.wa{width:auto;padding:9px 16px;font-size:13.5px}
 
 .side .support a.btn{color:#fff}
 .side a.nav{padding:7px 11px}.side h4{margin:14px 10px 4px}
@@ -305,3 +305,21 @@ td:last-child:has(button+button){min-width:200px;max-width:230px}
 .hcard dl{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:6px 0 0}.hcard dt{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}.hcard dd{margin:2px 0 0;font-weight:700}
 @media (max-width:560px){.chart{height:220px}.ring svg{width:150px;height:150px}}
 .chart{margin-bottom:6px}
+
+.chart .cols{position:relative;touch-action:pan-y;cursor:crosshair}
+.chart{touch-action:pan-y}
+.chart .spike{position:absolute;pointer-events:none;opacity:0;transition:opacity .12s;z-index:2}
+.chart .spike.v{top:0;bottom:0;left:var(--sx,0);width:0;border-left:1px dashed #7f948b}
+.chart .spike.h{left:0;right:0;top:var(--sy,0);height:0;border-top:1px dashed #7f948b}
+.chart .cols.hot .spike{opacity:1}
+.chart .col.on{background:rgba(15,159,110,.07);border-radius:8px}
+.chart .col.on .stack{filter:brightness(1.08);opacity:1}
+.chart .tip{position:absolute;z-index:3;pointer-events:none;opacity:0;min-width:140px;padding:9px 12px;border-radius:12px;background:#10211b;color:#fff;font-size:12.5px;box-shadow:0 10px 28px rgba(0,0,0,.22);display:grid;gap:4px;transition:opacity .12s}
+.chart .cols.hot .tip{opacity:1}
+.chart .tip b{font-size:12px;opacity:.75;font-weight:600}
+.chart .tip span{display:flex;align-items:center;gap:7px}
+.chart .tip span i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.chart .tip em{font-style:normal;font-weight:700;margin-left:auto;padding-left:14px}
+.chart .tip .tot{border-top:1px solid rgba(255,255,255,.18);padding-top:4px;margin-top:2px}
+.rank li{border-radius:10px;transition:background .12s}.rank li:hover{background:#f3f8f6}
+.ring circle{transition:opacity .12s}.ring svg:hover circle[stroke-dasharray]{opacity:.8}

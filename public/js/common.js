@@ -26,5 +26,5 @@ const speed = (down, up) => (down || up ? `${down || '∞'} down / ${up || '∞'
 
 // NUTTERX support: one button that opens a WhatsApp chat
 const WA_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 01-13.4 7.8L3 21l1.3-4.4A9 9 0 1121 12z"/></svg>';
-const SUPPORT_BUTTON = `<a class="btn wa" href="https://wa.me/254758891491?text=Hello%20NUTTERX%20support" target="_blank" rel="noopener">${WA_ICON}Chat with NUTTERX support</a>`;
+const SUPPORT_BUTTON = `<a class="btn wa" href="https://wa.me/254758891491?text=Hello%20NUTTERX%20support" target="_blank" rel="noopener">${WA_ICON}Contact Support</a>`;
 const SUPPORT = SUPPORT_BUTTON;
