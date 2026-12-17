@@ -4,7 +4,7 @@ const PATHS = {
   router: 'M3 14h18v6H3zM7 17h.01M11 17h.01M8 9a6 6 0 018 0M5 6a10 10 0 0114 0', wifi: 'M2 9a15 15 0 0120 0M5.5 12.5a10 10 0 0113 0M9 16a5 5 0 016 0M12 19.5h.01',
   users: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21a7 7 0 0114 0M17 4a4 4 0 010 7M18 15a7 7 0 014 6', screen: 'M7 2h10v20H7zM11 18h2',
   gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
-  list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', help: 'M12 22a10 10 0 100-20 10 10 0 000 20zM9 9a3 3 0 116 0c0 2-3 2-3 4M12 17h.01',
+  menu: 'M4 7h16M4 12h16M4 17h16', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', help: 'M12 22a10 10 0 100-20 10 10 0 000 20zM9 9a3 3 0 116 0c0 2-3 2-3 4M12 17h.01',
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', card: 'M3 5h18v14H3zM3 10h18M7 15h4',
   building: 'M4 21V3h11v18M15 9h5v12M2 21h20M8 7h3M8 11h3M8 15h3',
   star: 'M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.2L12 17.1 6.4 20.2l1.2-6.2L3 9.6l6.3-.8z',
@@ -161,3 +161,63 @@ function liveGraph(points) {
       <polyline class="down" points="${line('down')}"/><polyline class="up" points="${line('up')}"/></svg>
     <p class="muted">Top line = ${max.toFixed(2)} Mbps</p>`;
 }
+
+/* Running time: text that keeps counting by itself (the page updates it every second) */
+const fmtDuration = (secs) => {
+  const s = Math.max(0, Math.floor(secs));
+  const d = Math.floor(s / 86400); const h = Math.floor((s % 86400) / 3600); const m = Math.floor((s % 3600) / 60); const r = s % 60;
+  const two = (n) => String(n).padStart(2, '0');
+  if (d) return `${d}d ${h}h ${two(m)}m ${two(r)}s`;
+  if (h) return `${h}h ${two(m)}m ${two(r)}s`;
+  if (m) return `${m}m ${two(r)}s`;
+  return `${r}s`;
+};
+const uptime = (since) => {
+  const t = since ? +new Date(since) : 0;
+  return t ? `<span class="live-time" data-since="${t}">${fmtDuration((Date.now() - t) / 1000)}</span>` : '<span class="muted">-</span>';
+};
+const statLive = (label, since, hint = '') => `<div class="card"><span class="muted">${esc(label)}</span><strong>${uptime(since)}</strong><span class="muted">${esc(hint)}</span></div>`;
+setInterval(() => {
+  const now = Date.now();
+  document.querySelectorAll('[data-since]').forEach((el) => { el.textContent = fmtDuration((now - Number(el.dataset.since)) / 1000); });
+}, 1000);
+
+/* Soft bar charts, a ring and ranked bars, drawn with plain HTML and SVG */
+const SERIES = { hotspot: { name: 'Hotspot', color: 'var(--accent)' }, pppoe: { name: 'PPPoE', color: '#4f7cf0' } };
+const niceMax = (v) => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; };
+const compact = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}K` : String(Math.round(n)));
+// data: [{label, hotspot, pppoe}], keys: which series to stack
+const barChart = (data, keys, fmt = compact) => {
+  if (!data.length || data.every((d) => keys.every((k) => !d[k]))) return '<p class="empty">Nothing recorded in this period yet.</p>';
+  const max = niceMax(Math.max(...data.map((d) => keys.reduce((n, k) => n + (d[k] || 0), 0))));
+  const every = Math.ceil(data.length / 7);
+  const grid = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span style="bottom:${f * 100}%">${fmt(max * f)}</span>`).join('');
+  const cols = data.map((d, i) => {
+    const total = keys.reduce((n, k) => n + (d[k] || 0), 0);
+    const tip = `${d.label}: ${keys.map((k) => `${SERIES[k].name} ${fmt(d[k] || 0)}`).join(', ')}`;
+    return `<div class="col" title="${esc(tip)}"><div class="stack" style="height:${(total / max) * 100}%">${keys.map((k) => (d[k] ? `<i style="flex:${d[k]};background:${SERIES[k].color}"></i>` : '')).join('')}</div>
+      <small>${i % every === 0 ? esc(d.label) : ''}</small></div>`;
+  }).join('');
+  const legend = keys.length > 1 ? `<div class="legend">${keys.map((k) => `<span><b style="background:${SERIES[k].color}"></b>${SERIES[k].name}</span>`).join('')}</div>` : '';
+  return `<div class="chart"><div class="axis">${grid}</div><div class="cols" style="--n:${data.length}">${cols}</div></div>${legend}`;
+};
+// parts: [{name, value, color}]
+const ring = (parts, centre, sub) => {
+  const total = parts.reduce((n, p) => n + p.value, 0);
+  const r = 52; const c = 2 * Math.PI * r;
+  let off = 0;
+  const arcs = total ? parts.filter((p) => p.value).map((p) => {
+    const len = (p.value / total) * c;
+    const seg = `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${p.color}" stroke-width="18" stroke-linecap="butt" stroke-dasharray="${Math.max(0, len - 2)} ${c - Math.max(0, len - 2)}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"/>`;
+    off += len; return seg;
+  }).join('') : '';
+  return `<div class="ring"><svg viewBox="0 0 140 140" role="img" aria-label="${esc(centre)}"><circle cx="70" cy="70" r="${r}" fill="none" stroke="#e8efec" stroke-width="18"/>${arcs}
+    <text x="70" y="68" text-anchor="middle" class="rv">${esc(centre)}</text><text x="70" y="86" text-anchor="middle" class="rs">${esc(sub || '')}</text></svg>
+    <ul>${parts.map((p) => `<li><b style="background:${p.color}"></b>${esc(p.name)}<span>${total ? Math.round((p.value / total) * 100) : 0}%</span></li>`).join('')}</ul></div>`;
+};
+// rows: [{name, value, text}]
+const rankBars = (rows, color = 'var(--accent)') => {
+  if (!rows.length) return '<p class="empty">Nothing recorded in this period yet.</p>';
+  const max = Math.max(...rows.map((r) => r.value)) || 1;
+  return `<ol class="rank">${rows.map((r, i) => `<li><span class="n">${i + 1}</span><div><div class="line"><b>${esc(r.name)}</b><span>${esc(r.text)}</span></div><div class="track"><i style="width:${Math.max(3, (r.value / max) * 100)}%;background:${color}"></i></div></div></li>`).join('')}</ol>`;
+};

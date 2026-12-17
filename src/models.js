@@ -63,7 +63,7 @@ const Router = model('Router', new Schema({
   configuredAt: Date,
   // last report from the router itself
   interfaces: { type: [{ _id: false, name: String, type: { type: String }, bridge: String, running: Boolean, wan: Boolean }], default: [] },
-  info: { version: String, board: String, uptime: String, cpu: String },
+  info: { version: String, board: String, uptime: String, cpu: String, bootAt: Date },
   pppOnline: { type: [String], default: [] },
   lanIps: { type: [String], default: [] },
   allowSharing: { type: Boolean, default: true }, // may hotspot users share to other devices
@@ -130,7 +130,18 @@ const Client = model('Client', new Schema({
   expiresAt: Date,
   live: Boolean, // whether the router should currently allow this login
   sync: { type: String, enum: ['pending', 'ok', 'failed'], default: 'pending' },
+  onlineSince: Date, // when the router first reported this login online
 }, opts));
+
+// Money received for a home (PPPoE) client: when they were added and each renewal
+const Sale = model('Sale', indexed(new Schema({
+  isp: ref('Isp'),
+  kind: { type: String, enum: ['pppoe'], default: 'pppoe' },
+  client: { type: Schema.Types.ObjectId, ref: 'Client', index: true },
+  who: String, // client name at the time
+  packageName: String,
+  amount: { type: Number, default: 0 },
+}, opts), { isp: 1, createdAt: -1 }));
 
 // Work waiting for a router to pick up on its next poll
 const Command = model('Command', new Schema({
@@ -189,4 +200,4 @@ const Counter = model('Counter', indexed(new Schema({
   samples: { type: [{ _id: false, t: Number, down: Number, up: Number }], default: [] },
 }, opts), { router: 1, username: 1 }));
 
-module.exports = { Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage, Counter };
+module.exports = { Sale, Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage, Counter };

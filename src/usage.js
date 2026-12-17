@@ -64,7 +64,7 @@ async function record(nas, body) {
     row.label = label;
     await row.save();
   }
-  nas.pppOnline = ppp;
+  await markOnline(nas, ppp);
   nas.usageAt = now;
 }
 
@@ -72,3 +72,27 @@ async function record(nas, body) {
 const due = (nas) => isWatched(nas) || Date.now() - (nas.usageAt || 0) > 60000;
 
 module.exports = { record, watch, live, due, localDay };
+
+// Remember when each PPPoE login came online, so the dashboard can show a running uptime
+async function markOnline(nas, names) {
+  nas.pppOnline = names;
+  const on = new Set(names);
+  for (const c of await Client.find({ router: nas._id })) {
+    if (on.has(c.username) && !c.onlineSince) { c.onlineSince = new Date(); await c.save(); }
+    else if (!on.has(c.username) && c.onlineSince) { c.onlineSince = undefined; await c.save(); }
+  }
+}
+module.exports.markOnline = markOnline;
+
+// RouterOS writes uptime as 1w2d03:04:05 or 1w2d3h4m5s
+function parseUptime(text) {
+  const t = String(text || '');
+  const unit = { w: 604800, d: 86400, h: 3600, m: 60, s: 1 };
+  let total = 0;
+  const clock = t.match(/(\d+):(\d{2}):(\d{2})\s*$/);
+  const head = clock ? t.slice(0, clock.index) : t;
+  if (clock) total += Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
+  for (const m of head.matchAll(/(\d+)([wdhms])/g)) total += Number(m[1]) * unit[m[2]];
+  return total;
+}
+module.exports.parseUptime = parseUptime;

@@ -149,9 +149,9 @@ function shell() {
   app.innerHTML = `<div class="shell"><nav class="side"><a class="logo" href="/"><i>N</i>NUTTERX BILLING</a>${links}
       <div class="who">${role === 'isp' ? `<div class="support">${SUPPORT_BUTTON}</div>` : ''}<div id="who"></div><button id="out">Sign out</button></div></nav>
     <div class="main">${me?.asAdmin ? `<div class="banner">You are viewing this ISP account as admin. <button class="small" id="back">Return to admin</button></div>` : ''}
-      <header class="top"><h1 id="title"></h1><span class="chip" id="sub"></span></header>
+      <header class="top"><button type="button" id="menu" class="burger" aria-label="Open menu">${icon('menu')}</button><h1 id="title"></h1><span class="chip" id="sub"></span></header>
       <div class="content" id="view"></div></div><div class="shade"></div>
-    <nav class="tabbar">${tabs}<button type="button" id="menu">${icon('list')}<span>More</span></button></nav></div>`;
+    <nav class="tabbar">${tabs}</nav></div>`;
   whoami();
 }
 

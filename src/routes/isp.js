@@ -2,7 +2,7 @@
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage, Counter } = require('../models');
+const { Sale, Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage, Counter } = require('../models');
 const { sign, requireRole, loginLimit } = require('../auth');
 const { accountFor, disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN } = require('../sessions');
 const { installCommand, winboxAddress, PORT_NAME } = require('../mikrotik');
@@ -292,6 +292,7 @@ router.post('/clients', async (req, res) => {
   await Command.deleteMany({ router: nas._id, type: 'ppp-remove', username: data.username });
   const client = await Client.create({ ...data, isp: req.isp._id, router: nas._id, expiresAt: addPeriod(new Date(), pkg) });
   await syncClient(client);
+  await Sale.create({ isp: req.isp._id, client: client._id, who: data.name, packageName: pkg.name, amount: pkg.price || 0 });
   log(req.isp._id, req.actor, `Added PPPoE client ${data.name} (${data.username})`);
   res.status(201).json({ ok: true });
 });
@@ -331,6 +332,7 @@ router.post('/clients/:id/renew', async (req, res) => {
   if (!pkg) return res.status(409).json({ error: 'Choose a package for this client first' });
   client.expiresAt = addPeriod(Math.max(Date.now(), client.expiresAt?.getTime() || 0), pkg);
   await syncClient(client);
+  await Sale.create({ isp: req.isp._id, client: client._id, who: client.name, packageName: pkg.name, amount: pkg.price || 0 });
   log(req.isp._id, req.actor, `Renewed ${client.name}: ${pkg.name}, ${req.isp.currency} ${pkg.price}`);
   res.json({ ok: true });
 });
@@ -542,48 +544,141 @@ router.put('/profile-of/hotspot/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
-/* Analytics: who used which package, where, for how long */
+/* Analytics: revenue, data, subscribers and router health. Hotspot sales are voucher sessions; PPPoE sales are recorded when a client is added or renewed. */
+const DAY = 86400000;
+const monthKey = (t) => usage.localDay(t).slice(0, 7);
+const weekKey = (t) => { // Monday of that week
+  const d = new Date(usage.localDay(t) + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+};
+const SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const niceDay = (key) => `${Number(key.slice(8, 10))} ${SHORT[Number(key.slice(5, 7)) - 1]}`;
+const niceMonth = (key) => `${SHORT[Number(key.slice(5, 7)) - 1]} ${key.slice(2, 4)}`;
+
 router.get('/analytics', async (req, res) => {
-  const days = [1, 7, 30, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - (days - 1));
-  const day = usage.localDay(Date.now() - (days - 1) * 86400000);
+  const now = Date.now();
+  const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+  const preset = { today: 1, '7d': 7, '30d': 30, '90d': 90, year: 365 }[req.query.range];
+  let from; let to = new Date(startOfToday.getTime() + DAY - 1);
+  if (req.query.range === 'custom' && req.query.from && req.query.to) {
+    from = new Date(`${String(req.query.from).slice(0, 10)}T00:00:00`);
+    to = new Date(`${String(req.query.to).slice(0, 10)}T23:59:59.999`);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) return res.status(400).json({ error: 'Choose a start date that is before the end date' });
+    if (to - from > 366 * DAY) return res.status(400).json({ error: 'Choose a range of one year or less' });
+  } else from = new Date(startOfToday.getTime() - ((preset || 30) - 1) * DAY);
+  const range = req.query.range === 'custom' ? 'custom' : preset ? req.query.range : '30d';
+  const spanDays = Math.round((to - from) / DAY) + 1;
+  const bucket = ['day', 'week', 'month'].includes(req.query.bucket) ? req.query.bucket : spanDays > 120 ? 'month' : spanDays > 31 ? 'week' : 'day';
+  const kind = ['hotspot', 'pppoe'].includes(req.query.kind) ? req.query.kind : 'all';
   const routers = await Router.find(mine(req));
   const only = routers.find((r) => r.id === req.query.router);
-  const where = only ? { router: only._id } : {};
-  const [rows, sessions] = await Promise.all([
-    Usage.find(mine(req, { ...where, day: { $gte: day } })).lean(),
-    Session.find(mine(req, { ...where, createdAt: { $gte: start }, status: { $ne: 'failed' } })).lean(),
+  const [sessions, sales, clients, accounts, rows] = await Promise.all([
+    Session.find(mine(req, { status: { $ne: 'failed' }, ...(only && { router: only._id }) })).sort('createdAt').lean(),
+    Sale.find(mine(req)).lean(),
+    Client.find(mine(req, only ? { router: only._id } : {})).lean(),
+    Account.find(mine(req)).lean(),
+    Usage.find(mine(req, { day: { $gte: usage.localDay(from) }, ...(only && { router: only._id }) })).lean(),
   ]);
-  const names = new Map(routers.map((r) => [String(r._id), r.name]));
-  const id = clientIds(await Session.find(mine(req)).sort('-createdAt').select('mac ip router createdAt').lean());
-  const macs = new Map(sessions.map((s) => [s.username, s.mac]));
-  // hotspot users are counted per client, PPPoE users per login
-  const who = (x) => {
-    const mac = x.mac || (x.kind === 'hotspot' ? x.label : macs.get(x.username));
-    return mac ? id(mac) : x.username;
+  const routerName = new Map(routers.map((r) => [String(r._id), r.name]));
+  const id = clientIds(sessions);
+  const label = whoIs(accounts, routers);
+  const accountName = new Map(accounts.map((a) => [String(a._id), a.name || a.username]));
+  const clientSales = only ? sales.filter((x) => clients.some((c) => String(c._id) === String(x.client))) : sales;
+
+  // every payment, hotspot and PPPoE alike
+  const paid = [
+    ...sessions.filter((x) => x.source === 'voucher' && (x.price || 0) > 0).map((x) => ({
+      kind: 'hotspot', at: +new Date(x.createdAt), amount: x.price, pkg: x.packageName || '-',
+      who: x.account ? `a:${x.account}` : `m:${id(x.mac)}`, name: x.account ? accountName.get(String(x.account)) : label(x.mac) || x.mac })),
+    ...clientSales.map((x) => ({ kind: 'pppoe', at: +new Date(x.createdAt), amount: x.amount || 0, pkg: x.packageName || '-', who: `c:${x.client}`, name: x.who })),
+  ].filter((x) => kind === 'all' || x.kind === kind);
+  const inRange = (x) => x.at >= +from && x.at <= +to;
+  const pays = paid.filter(inRange);
+  const sum = (list) => list.reduce((n, x) => n + x.amount, 0);
+
+  // payment trend
+  const keyOf = { day: usage.localDay, week: weekKey, month: monthKey }[bucket];
+  const niceOf = bucket === 'month' ? niceMonth : niceDay;
+  const trend = new Map();
+  for (let t = +from; t <= +to; t += DAY) { const k = keyOf(t); if (!trend.has(k)) trend.set(k, { key: k, label: niceOf(k), hotspot: 0, pppoe: 0 }); }
+  for (const x of pays) { const b = trend.get(keyOf(x.at)); if (b) b[x.kind] += x.amount; }
+
+  // best sellers this month, best customers in the range
+  const monthStart = +new Date(startOfToday.getFullYear(), startOfToday.getMonth(), 1);
+  const top = (list, keyFn, nameFn) => {
+    const m = new Map();
+    for (const x of list) { const k = keyFn(x); const g = m.get(k) || { name: nameFn(x), sales: 0, amount: 0 }; g.sales += 1; g.amount += x.amount; m.set(k, g); }
+    return [...m.values()].sort((a, b) => b.amount - a.amount || b.sales - a.sales).slice(0, 5);
   };
-  const group = (keyOf, base) => {
-    const map = new Map();
-    const get = (x) => {
-      const key = keyOf(x);
-      if (!map.has(key)) map.set(key, { ...base(x), connections: 0, sales: 0, down: 0, up: 0, seconds: 0, users: new Set() });
-      return map.get(key);
-    };
-    for (const s of sessions) { const g = get(s); g.connections += 1; g.sales += s.source === 'voucher' ? s.price || 0 : 0; g.users.add(who(s)); }
-    for (const r of rows) { const g = get(r); g.down += r.down; g.up += r.up; g.seconds += r.seconds; g.users.add(who(r)); }
-    return [...map.values()].map((g) => ({ ...g, users: g.users.size })).sort((a, b) => b.down - a.down || b.connections - a.connections);
+  const topPackages = top(paid.filter((x) => x.at >= monthStart), (x) => `${x.kind}|${x.pkg}`, (x) => x.pkg);
+  const topCustomers = top(pays, (x) => x.who, (x) => x.name || '-');
+
+  // new subscribers, last 12 months
+  const months = [];
+  for (let i = 11; i >= 0; i -= 1) { const d = new Date(startOfToday.getFullYear(), startOfToday.getMonth() - i, 1); months.push(monthKey(+d + 12 * 3600000)); }
+  const fresh = new Map(months.map((m) => [m, { key: m, label: niceMonth(m), hotspot: 0, pppoe: 0 }]));
+  if (kind !== 'pppoe') for (const a of accounts) { const b = fresh.get(monthKey(+new Date(a.createdAt))); if (b) b.hotspot += 1; }
+  if (kind !== 'hotspot') for (const c of clients) { const b = fresh.get(monthKey(+new Date(c.createdAt))); if (b) b.pppoe += 1; }
+
+  // lifecycle: where every customer stands right now
+  const soon = now + 3 * DAY;
+  const life = { newOnes: 0, active: 0, expiring: 0, lapsed: 0, suspended: 0 };
+  const stage = (ends, suspended) => {
+    if (suspended) life.suspended += 1;
+    else if (ends && +ends > soon) life.active += 1;
+    else if (ends && +ends > now) life.expiring += 1;
+    else life.lapsed += 1;
   };
-  const router$ = (x) => names.get(String(x.router)) || '-';
-  const label = whoIs(await Account.find(mine(req)).select('name macs username').lean(), routers);
-  const nameOf = (v) => (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(v || '') ? label(String(v).toUpperCase()) || v : v);
-  const all = group(() => 'all', () => ({}))[0] || { connections: 0, sales: 0, down: 0, up: 0, seconds: 0, users: 0 };
+  if (kind !== 'pppoe') {
+    const latest = new Map();
+    for (const x of sessions) latest.set(x.account ? `a:${x.account}` : `m:${id(x.mac)}`, x); // sessions are oldest first
+    const blocked = new Set(req.isp.blockedMacs || []);
+    for (const x of latest.values()) stage(['active', 'pending'].includes(x.status) ? x.expiresAt : null, blocked.has(x.mac));
+    life.newOnes += accounts.filter((a) => +new Date(a.createdAt) >= +from && +new Date(a.createdAt) <= +to).length;
+  }
+  if (kind !== 'hotspot') {
+    for (const c of clients) stage(c.expiresAt, c.suspended);
+    life.newOnes += clients.filter((c) => +new Date(c.createdAt) >= +from && +new Date(c.createdAt) <= +to).length;
+  }
+
+  // renewal: of the people who paid in this period, how many had paid before
+  const first = new Map();
+  for (const x of paid) if (!first.has(x.who) || x.at < first.get(x.who)) first.set(x.who, x.at);
+  const buyers = new Set(pays.map((x) => x.who));
+  const returning = [...buyers].filter((w) => first.get(w) < +from).length;
+  const repeat = [...buyers].filter((w) => first.get(w) >= +from && pays.filter((x) => x.who === w).length > 1).length;
+  const renewal = { buyers: buyers.size, returning: returning + repeat, rate: buyers.size ? Math.round(((returning + repeat) / buyers.size) * 100) : 0 };
+
+  // data and top downloaders
+  const use = rows.filter((r) => kind === 'all' || r.kind === kind);
+  const byUser = new Map();
+  for (const r of use) {
+    const mac = r.kind === 'hotspot' ? r.label : null;
+    const key = mac ? id(mac) : `${r.router}|${r.username}`;
+    const g = byUser.get(key) || { name: mac ? label(String(mac).toUpperCase()) || mac : r.username, kind: r.kind, down: 0, up: 0 };
+    g.down += r.down; g.up += r.up; byUser.set(key, g);
+  }
+  const topDownloaders = [...byUser.values()].sort((a, b) => b.down - a.down).slice(0, 5);
+
+  // router health
+  const online = sessions.filter((x) => x.status === 'active');
+  const health = routers.filter((r) => !only || r.id === only.id).map((r) => ({
+    id: r.id, name: r.name, online: isOnline(r), cpu: Number(r.info?.cpu) || 0, bootAt: r.info?.bootAt || null, board: r.info?.board || '',
+    version: r.info?.version || '', hotspotOnline: online.filter((x) => String(x.router) === String(r._id)).length, pppoeOnline: (r.pppOnline || []).length,
+    down: rows.filter((u) => String(u.router) === String(r._id)).reduce((n, u) => n + u.down, 0),
+    up: rows.filter((u) => String(u.router) === String(r._id)).reduce((n, u) => n + u.up, 0), lastSeen: r.lastSeen,
+  }));
+
   res.json({
-    days, router: only?.id || '', routers: routers.map((r) => ({ id: r.id, name: r.name })), totals: all,
-    packages: group((x) => x.packageName || '-', (x) => ({ name: x.packageName || '-' })),
-    byRouter: group(router$, (x) => ({ name: router$(x) })),
-    byUser: group((x) => `${who(x)}|${router$(x)}|${x.packageName}`, (x) => ({ name: nameOf(x.mac || x.label), router: router$(x), packageName: x.packageName || '-' })).slice(0, 300),
+    range, from: usage.localDay(+from), to: usage.localDay(+to), bucket, kind, router: only?.id || '', routers: routers.map((r) => ({ id: r.id, name: r.name })),
+    totals: {
+      revenue: sum(pays), hotspot: sum(pays.filter((x) => x.kind === 'hotspot')), pppoe: sum(pays.filter((x) => x.kind === 'pppoe')),
+      payments: pays.length, data: use.reduce((n, r) => n + r.down + r.up, 0), down: use.reduce((n, r) => n + r.down, 0), up: use.reduce((n, r) => n + r.up, 0),
+      seconds: use.reduce((n, r) => n + r.seconds, 0),
+    },
+    trend: [...trend.values()], topPackages, topCustomers, fresh: [...fresh.values()], lifecycle: life, renewal, topDownloaders, health,
+    monthName: SHORT[startOfToday.getMonth()],
   });
 });
 

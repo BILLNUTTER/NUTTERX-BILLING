@@ -90,6 +90,7 @@ const ispViews = (call, me, reload, repaint) => {
   const ui = new Map(); // per router: showing the script
   const uiOf = (id) => { if (!ui.has(id)) ui.set(id, { showScript: false }); return ui.get(id); };
   let days = 7;
+  let aRange = '30d'; let aKind = 'all'; let aBucket = 'auto'; let aFrom = ''; let aTo = '';
   let routerData = [];
   let design = {};
   // send the choices to the preview frame
@@ -142,7 +143,7 @@ const ispViews = (call, me, reload, repaint) => {
       : `${r.configStatus === 'applying' ? `<p>${badge('applying', 'warn')} Sending your settings to the router. This takes up to a minute.</p>` : ''}
         ${r.configStatus === 'failed' ? `<p>${badge('setup failed', 'off')} Check <code>/log print</code> on the router, then open the router settings and save again.</p>` : ''}
         <div class="stats">${stat('Hotspot users online', r.users)}${stat('PPPoE clients', r.clients, `${r.pppOnline.length} online`)}
-          ${stat('CPU load', r.info?.cpu ? `${r.info.cpu}%` : '-')}${stat('Uptime', r.info?.uptime || '-')}</div>`;
+          ${stat('CPU load', r.info?.cpu ? `${r.info.cpu}%` : '-')}${r.online ? statLive('Uptime', r.info?.bootAt) : stat('Uptime', '-')}</div>`;
     return `<div class="card" data-router="${r.id}"><div class="head"><h2>${esc(r.name)} ${routerState(r)}</h2>
       <span><a class="btn ghost" href="#/routersettings/${r.id}">Change router settings</a></span></div>
       <p class="muted">${esc(r.info?.board || 'Model not known yet')}${r.info?.version ? ` · RouterOS ${esc(r.info.version)}` : ''} · Last seen: ${when(r.lastSeen)}</p>${body}
@@ -250,16 +251,16 @@ const ispViews = (call, me, reload, repaint) => {
         const online = sessions.filter((s) => ['active', 'pending'].includes(s.status));
         const homes = pppoe.clients.filter((c) => c.online && !c.suspended);
         const rows = [
-          ...online.map((s) => [userLink('hotspot', s._id, s.person || s.mac), badge('Hotspot'), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.expiresAt),
+          ...online.map((s) => [userLink('hotspot', s._id, s.person || s.mac), badge('Hotspot'), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), s.status === 'active' ? uptime(s.startedAt) : '-', when(s.expiresAt),
             actionButton('Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' })
               + actionButton(s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked })
               + actionButton('Delete', 'removeUser', { mac: s.mac }, true)]),
-          ...homes.map((c) => [userLink('pppoe', c._id, c.name), badge('PPPoE', 'on'), esc(c.username), esc(c.packageName), esc(c.routerName), badge('online', 'on'), when(c.expiresAt),
+          ...homes.map((c) => [userLink('pppoe', c._id, c.name), badge('PPPoE', 'on'), esc(c.username), esc(c.packageName), esc(c.routerName), badge('online', 'on'), uptime(c.onlineSince), when(c.expiresAt),
             actionButton('Suspend', 'suspend', { id: c._id, value: true }) + actionButton('Delete', 'removeClient', { id: c._id }, true)]),
         ];
         const history = sessions.filter((s) => !online.includes(s));
         return `<div class="stats">${stat('Online now', rows.length)}${stat('Hotspot', online.length, 'WiFi devices')}${stat('PPPoE', homes.length, 'home clients')}</div>`
-          + panel(`Online now (${rows.length})`, table(['Client', 'Type', 'IP / login', 'Package', 'Router', 'Status', 'Ends', ''], rows, 'Nobody is online.'), searchBox)
+          + panel(`Online now (${rows.length})`, table(['Client', 'Type', 'IP / login', 'Package', 'Router', 'Status', 'Uptime', 'Ends', ''], rows, 'Nobody is online.'), searchBox)
           + panel('Past hotspot connections', table(sessionHead, sessionRows(history), 'No past connections.'), searchBox);
       },
       actions: { kick, removeUser, edit: editSession, suspend: suspendAny, removeClient: clientRemove },
@@ -522,21 +523,55 @@ const ispViews = (call, me, reload, repaint) => {
     analytics: {
       group: 'Insights', title: 'Analytics', icon: 'chart',
       async render() {
-        const d = await call(`/analytics?days=${days}&router=${routerFilter}`);
+        const q = new URLSearchParams({ range: aRange, kind: aKind, bucket: aBucket, router: routerFilter });
+        if (aRange === 'custom' && aFrom && aTo) { q.set('from', aFrom); q.set('to', aTo); }
+        const d = await call(`/analytics?${q}`);
+        if (aRange === 'custom' && !aFrom) { aFrom = d.from; aTo = d.to; }
         const pick = (name, value, options) => `<select data-change="${name}" aria-label="${name}">${options.map(([v, t]) => `<option value="${v}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-        const usageCols = (g) => [g.connections, bytes(g.down), bytes(g.up), hours(g.seconds)];
-        const cols = ['Connections', 'Download', 'Upload', 'Time'];
-        return `<div class="filters">${pick('days', days, [[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days'], [365, 'Last year']])}
-            ${pick('router', routerFilter, [['', 'All routers'], ...d.routers.map((r) => [r.id, r.name])])}</div>
-          <div class="stats">${stat('Connections', d.totals.connections)}${stat('Clients', d.totals.users)}${stat('Data used', bytes(d.totals.down + d.totals.up))}
-            ${stat('Time online', hours(d.totals.seconds))}${stat('Voucher sales', money(d.totals.sales, cur()))}</div>
-          ${panel('By package', table(['Package', 'Clients', ...cols, 'Sales'], d.packages.map((g) => [esc(g.name), g.users, ...usageCols(g), esc(money(g.sales, cur()))]), 'No activity in this period.'))}
-          ${panel('By router', table(['Router', 'Clients', ...cols, 'Sales'], d.byRouter.map((g) => [esc(g.name), g.users, ...usageCols(g), esc(money(g.sales, cur()))]), 'No activity in this period.'))}
-          ${panel('Package usage per client', table(['Client', 'Router', 'Package', ...cols], d.byUser.map((g) => [esc(g.name), esc(g.router), esc(g.packageName), ...usageCols(g)]), 'No activity in this period.'), searchBox)}`;
+        const m = (n) => money(n, cur());
+        const keys = aKind === 'all' ? ['hotspot', 'pppoe'] : [aKind];
+        const t = d.totals;
+        const lifeRows = [['Active', d.lifecycle.active, 'var(--accent)'], ['Expiring in 3 days', d.lifecycle.expiring, '#f59e0b'], ['Expired', d.lifecycle.lapsed, '#94a3b8'], ['Suspended', d.lifecycle.suspended, '#ef4444']];
+        const lifeTotal = lifeRows.reduce((n, r) => n + r[1], 0);
+        const when2 = `${d.from} to ${d.to}`;
+        return `<div class="filters">
+            ${pick('kind', aKind, [['all', 'Hotspot and PPPoE'], ['hotspot', 'Hotspot only'], ['pppoe', 'PPPoE only']])}
+            ${pick('range', aRange, [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['90d', 'Last 90 days'], ['year', 'Last year'], ['custom', 'Custom dates']])}
+            ${pick('bucket', aBucket, [['auto', 'Trend: automatic'], ['day', 'Trend: by day'], ['week', 'Trend: by week'], ['month', 'Trend: by month']])}
+            ${pick('router', routerFilter, [['', 'All routers'], ...d.routers.map((r) => [r.id, r.name])])}
+            ${aRange === 'custom' ? `<input type="date" data-change="from" value="${esc(aFrom)}" aria-label="From"><input type="date" data-change="to" value="${esc(aTo)}" aria-label="To">` : ''}</div>
+          <div class="stats">${stat('Total revenue', m(t.revenue), when2)}${stat('Data transferred', bytes(t.data), `${bytes(t.down)} down, ${bytes(t.up)} up`)}
+            ${stat('Payments', t.payments)}${stat('Renewal rate', `${d.renewal.rate}%`, `${d.renewal.returning} of ${d.renewal.buyers} buyers`)}${stat('New clients', d.lifecycle.newOnes)}</div>
+          ${panel('Payment trend', barChart(d.trend, keys, m), `<span class="muted">by ${d.bucket}</span>`)}
+          <div class="grid2">
+            ${panel('Revenue mix', ring([{ name: `Hotspot ${m(t.hotspot)}`, value: t.hotspot, color: SERIES.hotspot.color }, { name: `PPPoE ${m(t.pppoe)}`, value: t.pppoe, color: SERIES.pppoe.color }], m(t.revenue), 'collected'))}
+            ${panel('Renewal rate', ring([{ name: 'Returning clients', value: d.renewal.returning, color: 'var(--accent)' }, { name: 'First-time clients', value: d.renewal.buyers - d.renewal.returning, color: '#cbd5e1' }], `${d.renewal.rate}%`, 'renewed'))}
+          </div>
+          ${panel('Client lifecycle', lifeTotal
+            ? `<div class="seg">${lifeRows.map(([n, v, c]) => (v ? `<i style="flex:${v};background:${c}" title="${n}: ${v}"></i>` : '')).join('')}</div><div class="legend wide">${lifeRows.map(([n, v, c]) => `<span><b style="background:${c}"></b>${n}<em>${v}</em></span>`).join('')}</div>`
+            : '<p class="empty">No clients yet.</p>', `<span class="muted">right now</span>`)}
+          <div class="grid2">
+            ${panel(`Top packages, ${d.monthName}`, rankBars(d.topPackages.map((x) => ({ name: x.name, value: x.amount, text: `${m(x.amount)} · ${x.sales} sold` }))))}
+            ${panel('Top clients', rankBars(d.topCustomers.map((x) => ({ name: x.name, value: x.amount, text: `${m(x.amount)} · ${x.sales} payments` })), '#4f7cf0'))}
+          </div>
+          <div class="grid2">
+            ${panel('New clients each month', barChart(d.fresh, keys, (n) => String(Math.round(n))), '<span class="muted">last 12 months</span>')}
+            ${panel('Top downloaders', rankBars(d.topDownloaders.map((x) => ({ name: x.name, value: x.down, text: `${bytes(x.down)} down · ${bytes(x.up)} up` })), '#f59e0b'))}
+          </div>
+          ${panel('MikroTik performance', d.health.length ? `<div class="health">${d.health.map((r) => `<div class="hcard">
+              <div class="head"><b>${esc(r.name)}</b>${r.online ? badge('online', 'on') : badge('offline', 'off')}</div>
+              <small class="muted">${esc([r.board, r.version && `RouterOS ${r.version}`].filter(Boolean).join(' · ') || 'Model not known yet')}</small>
+              <div class="cpu"><span>CPU load</span><b>${r.online ? `${r.cpu}%` : '-'}</b></div><div class="track"><i style="width:${r.online ? Math.max(2, r.cpu) : 0}%;background:${r.cpu > 80 ? '#ef4444' : r.cpu > 50 ? '#f59e0b' : 'var(--accent)'}"></i></div>
+              <dl><div><dt>Uptime</dt><dd>${r.online ? uptime(r.bootAt) : '-'}</dd></div><div><dt>Hotspot online</dt><dd>${r.hotspotOnline}</dd></div><div><dt>PPPoE online</dt><dd>${r.pppoeOnline}</dd></div>
+              <div><dt>Data in period</dt><dd>${bytes(r.down + r.up)}</dd></div></dl></div>`).join('')}</div>` : '<p class="empty">No routers yet.</p>')}`;
       },
       changes: {
-        days(_, el) { days = Number(el.value); reload(); },
+        kind(_, el) { aKind = el.value; reload(); },
+        range(_, el) { aRange = el.value; if (aRange === 'custom') { aFrom = ''; aTo = ''; } reload(); },
+        bucket(_, el) { aBucket = el.value; reload(); },
         router(_, el) { routerFilter = el.value; reload(); },
+        from(_, el) { aFrom = el.value; if (aTo) reload(); },
+        to(_, el) { aTo = el.value; if (aFrom) reload(); },
       },
     },
     subscription: {

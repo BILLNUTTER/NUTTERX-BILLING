@@ -82,7 +82,7 @@ router.post('/report/:token', express.text({ type: () => true, limit: '50kb' }),
     req.nas.interfaces = ports.map(([, name, type, bridge, running]) => ({ name, type, bridge, running: running === 'true', wan: wan.has(name) }));
   }
   const info = rows.find((r) => r[0] === 'I');
-  if (info) req.nas.info = { version: info[1], board: info[2], uptime: info[3], cpu: info[4] };
+  if (info) req.nas.info = { version: info[1], board: info[2], uptime: info[3], cpu: info[4], bootAt: new Date(Date.now() - usage.parseUptime(info[3]) * 1000) };
   const block = rows.find((r) => r[0] === 'S');
   if (block) { req.nas.noShareRaw = Number(block[1]) || 0; req.nas.noShareMangle = Number(block[2]) || 0; }
   // device names from the router's DHCP list: kept by address, newest information wins
@@ -92,7 +92,7 @@ router.post('/report/:token', express.text({ type: () => true, limit: '50kb' }),
     for (const [, mac, ...rest] of names) known.set(mac.toUpperCase(), rest.join('|').replace(/[<>"'&]/g, '').trim().slice(0, 40));
     req.nas.hosts = [...known].slice(-500).map(([mac, name]) => ({ mac, name }));
   }
-  req.nas.pppOnline = rows.filter((r) => r[0] === 'A').map((r) => r[1]).slice(0, 2000);
+  await usage.markOnline(req.nas, rows.filter((r) => r[0] === 'A').map((r) => r[1]).slice(0, 2000));
   req.nas.lanIps = rows.filter((r) => r[0] === 'L' && !/^(nx-|ether1$)/.test(r[2]) && !wan.has(r[2])).map((r) => String(r[1]).split('/')[0]).slice(0, 5);
   req.nas.reportedAt = new Date();
   await req.nas.save();

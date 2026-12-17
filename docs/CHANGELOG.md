@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15
+- Analytics rewritten: revenue, data, payment trend (day/week/month/custom, hotspot/PPPoE/both, per router), revenue mix ring, renewal rate, lifecycle, top 5 packages/clients/downloaders, new clients per month, MikroTik performance
+- Live uptime ticking for routers and active clients
+- PPPoE sales recorded on create and renew (new Sale model)
+- Menu button fixed at top left
+
 ## 0.14
 - The sign-in link card is removed from Overview (it stays on Settings)
 - Clients → Hotspot tab has an Edit button (package and end time), next to Suspend and Delete

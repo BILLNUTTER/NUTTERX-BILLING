@@ -1,5 +1,9 @@
 // What changed in each version, newest first. "all" is shown to everyone.
 const RELEASES = [
+  { version: '0.15', title: 'Revenue analytics and router health',
+    all: [],
+    isp: ['Analytics: revenue and payment trend for hotspot, PPPoE or both by day, week, month or a custom range, revenue mix, renewal rate, client lifecycle, top packages, top clients and top downloaders','MikroTik performance: CPU load, live router uptime and clients online per router','Live uptime for routers and for active hotspot and PPPoE clients','PPPoE payments are recorded when a client is added or renewed'],
+    admin: [] },
   { version: '0.14', title: 'Clients and Active clients',
     all: [],
     isp: ['Active clients: everyone online now, hotspot and PPPoE together, with past hotspot connections', 'Clients: hotspot and PPPoE clients on two tabs, replacing Users, Customers and PPPoE clients'],
