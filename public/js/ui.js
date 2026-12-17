@@ -152,14 +152,33 @@ const hours = (secs) => (secs < 3600 ? `${Math.round(secs / 60)} min` : `${(secs
 
 function liveGraph(points) {
   if (points.length < 2) return '<div class="empty">Waiting for traffic readings. They arrive every few seconds while this page is open and the user is online.</div>';
-  const max = Math.max(0.1, ...points.flatMap((p) => [p.down, p.up]));
-  const line = (key) => points.map((p, i) => `${(i / (points.length - 1)) * 600},${170 - (p[key] / max) * 160}`).join(' ');
-  const now = points[points.length - 1];
+  const max = niceMax(Math.max(0.1, ...points.flatMap((p) => [p.down, p.up])));
+  const W = 600; const H = 200; const n = points.length;
+  const X = (i) => (i / (n - 1)) * W; const Y = (v) => H - Math.min(1, v / max) * (H - 6) - 3;
+  const smooth = (key) => {
+    const pts = points.map((p, i) => [X(i), Y(p[key])]);
+    let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i - 1] || pts[i]; const p1 = pts[i]; const p2 = pts[i + 1]; const p3 = pts[i + 2] || p2;
+      const c1y = Math.min(H, Math.max(0, p1[1] + (p2[1] - p0[1]) / 6)); const c2y = Math.min(H, Math.max(0, p2[1] - (p3[1] - p1[1]) / 6));
+      d += ` C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${c1y.toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${c2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+    }
+    return d;
+  };
+  const clock = (t) => (t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+  const tips = points.map((p, i) => ({ x: (i / (n - 1)) * 100, label: clock(p.t) || `Reading ${i + 1}`, y: [100 - (Math.min(1, p.down / max) * (H - 6) + 3) / H * 100, 100 - (Math.min(1, p.up / max) * (H - 6) + 3) / H * 100],
+    rows: [['Download', 'var(--accent)', `${p.down.toFixed(2)} Mbps`], ['Upload', '#d9822b', `${p.up.toFixed(2)} Mbps`]] }));
+  const now = points[n - 1];
+  const grid = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span style="bottom:${f * 100}%">${+(max * f).toFixed(2)}</span>`).join('');
   return `<p><span class="key down"></span> Download <b>${now.down.toFixed(2)} Mbps</b> &nbsp; <span class="key up"></span> Upload <b>${now.up.toFixed(2)} Mbps</b></p>
-    <svg class="graph" viewBox="0 0 600 175" preserveAspectRatio="none" role="img" aria-label="Live speed graph">
-      <line x1="0" y1="10" x2="600" y2="10"/><line x1="0" y1="90" x2="600" y2="90"/><line x1="0" y1="170" x2="600" y2="170"/>
-      <polyline class="down" points="${line('down')}"/><polyline class="up" points="${line('up')}"/></svg>
-    <p class="muted">Top line = ${max.toFixed(2)} Mbps</p>`;
+    <div class="chart line"><div class="axis">${grid}</div>
+    <div class="cols plot" data-tips="${esc(JSON.stringify(tips))}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Live speed graph">
+      <defs><linearGradient id="gd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f9f6e" stop-opacity=".28"/><stop offset="1" stop-color="#0f9f6e" stop-opacity="0"/></linearGradient>
+      <linearGradient id="gu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9822b" stop-opacity=".22"/><stop offset="1" stop-color="#d9822b" stop-opacity="0"/></linearGradient></defs>
+      <path d="${smooth('down')} L${W},${H} L0,${H} Z" fill="url(#gd)"/><path d="${smooth('up')} L${W},${H} L0,${H} Z" fill="url(#gu)"/>
+      <path class="ln down" d="${smooth('down')}"/><path class="ln up" d="${smooth('up')}"/></svg>
+      <small class="xl l">${esc(clock(points[0].t))}</small><small class="xl r">${esc(clock(now.t))}</small>
+      <i class="dot d0"></i><i class="dot d1"></i><i class="spike v"></i><i class="spike h"></i><div class="tip"></div></div></div>`;
 }
 
 /* Running time: text that keeps counting by itself (the page updates it every second) */
@@ -211,7 +230,8 @@ const ring = (parts, centre, sub) => {
     const seg = `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${p.color}" stroke-width="18" stroke-linecap="butt" stroke-dasharray="${Math.max(0, len - 2)} ${c - Math.max(0, len - 2)}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"><title>${esc(p.name)}: ${Math.round((p.value / total) * 100)}%</title></circle>`;
     off += len; return seg;
   }).join('') : '';
-  return `<div class="ring"><svg viewBox="0 0 140 140" role="img" aria-label="${esc(centre)}"><circle cx="70" cy="70" r="${r}" fill="none" stroke="#e8efec" stroke-width="18"/>${arcs}
+  const pj = esc(JSON.stringify(parts.filter((p) => p.value).map((p) => ({ label: p.name, rows: [[p.name, p.color, `${Math.round((p.value / total) * 100)}%`]], frac: p.value / total }))));
+  return `<div class="ring"><svg data-parts="${pj}" viewBox="0 0 140 140" role="img" aria-label="${esc(centre)}"><circle cx="70" cy="70" r="${r}" fill="none" stroke="#e8efec" stroke-width="18"/>${arcs}
     <text x="70" y="68" text-anchor="middle" class="rv">${esc(centre)}</text><text x="70" y="86" text-anchor="middle" class="rs">${esc(sub || '')}</text></svg>
     <ul>${parts.map((p) => `<li><b style="background:${p.color}"></b>${esc(p.name)}<span>${total ? Math.round((p.value / total) * 100) : 0}%</span></li>`).join('')}</ul></div>`;
 };
@@ -219,37 +239,76 @@ const ring = (parts, centre, sub) => {
 const rankBars = (rows, color = 'var(--accent)') => {
   if (!rows.length) return '<p class="empty">Nothing recorded in this period yet.</p>';
   const max = Math.max(...rows.map((r) => r.value)) || 1;
-  return `<ol class="rank">${rows.map((r, i) => `<li><span class="n">${i + 1}</span><div><div class="line"><b>${esc(r.name)}</b><span>${esc(r.text)}</span></div><div class="track"><i style="width:${Math.max(3, (r.value / max) * 100)}%;background:${color}"></i></div></div></li>`).join('')}</ol>`;
+  return `<ol class="rank">${rows.map((r, i) => `<li data-tip="${esc(JSON.stringify({ label: r.name, rows: [[r.text, color, '']] }))}"><span class="n">${i + 1}</span><div><div class="line"><b>${esc(r.name)}</b><span>${esc(r.text)}</span></div><div class="track"><i style="width:${Math.max(3, (r.value / max) * 100)}%;background:${color}"></i></div></div></li>`).join('')}</ol>`;
 };
 
-/* Chart hover: crosshair lines and one tooltip that follows the nearest column along the whole vertical slice */
+/* Hover: crosshair lines and one tooltip that follows the nearest column, point, slice or row along the whole slice */
 (() => {
   const hide = (cols) => { cols.classList.remove('hot'); cols.querySelectorAll('.col.on').forEach((c) => c.classList.remove('on')); };
+  const tipHtml = (t) => `<b>${esc(t.label)}</b>${t.rows.map((q) => `<span><i style="background:${q[1]}"></i>${esc(q[0])}${q[2] ? `<em>${esc(q[2])}</em>` : ''}</span>`).join('')}${t.total ? `<span class="tot">Total<em>${esc(t.total)}</em></span>` : ''}`;
+  const place = (tip, box, cx, y) => {
+    const w = tip.offsetWidth;
+    tip.style.left = `${cx + 14 + w > box.width ? Math.max(0, cx - w - 14) : cx + 14}px`;
+    tip.style.top = `${Math.max(0, Math.min(y - 10, box.height - tip.offsetHeight))}px`;
+  };
   const show = (chart, ev) => {
     const cols = chart.querySelector('.cols'); if (!cols) return;
     const r = cols.getBoundingClientRect();
-    const items = cols.querySelectorAll('.col'); if (!items.length) return;
     const x = Math.min(Math.max(ev.clientX - r.left, 0), r.width);
     const y = Math.min(Math.max(ev.clientY - r.top, 0), r.height);
-    const idx = Math.min(items.length - 1, Math.floor((x / r.width) * items.length));
-    const col = items[idx];
-    items.forEach((c) => c.classList.toggle('on', c === col));
-    let t; try { t = JSON.parse(col.dataset.tip); } catch { return; }
-    const cr = col.getBoundingClientRect();
-    const cx = cr.left - r.left + cr.width / 2;
+    const tip = cols.querySelector('.tip');
+    let t; let cx;
+    if (cols.classList.contains('plot')) {
+      let list; try { list = JSON.parse(cols.dataset.tips); } catch { return; }
+      const k = Math.round((x / r.width) * (list.length - 1)); t = list[k]; cx = (t.x / 100) * r.width;
+      cols.querySelectorAll('.dot').forEach((d, j) => { d.style.left = `${t.x}%`; d.style.top = `${t.y[j]}%`; });
+    } else {
+      const items = cols.querySelectorAll('.col'); if (!items.length) return;
+      const col = items[Math.min(items.length - 1, Math.floor((x / r.width) * items.length))];
+      items.forEach((c) => c.classList.toggle('on', c === col));
+      try { t = JSON.parse(col.dataset.tip); } catch { return; }
+      const cr = col.getBoundingClientRect(); cx = cr.left - r.left + cr.width / 2;
+    }
     cols.classList.add('hot');
     cols.style.setProperty('--sx', `${cx}px`); cols.style.setProperty('--sy', `${y}px`);
-    const tip = cols.querySelector('.tip');
-    tip.innerHTML = `<b>${esc(t.label)}</b>${t.rows.map((q) => `<span><i style="background:${q[1]}"></i>${esc(q[0])}<em>${esc(q[2])}</em></span>`).join('')}${t.total ? `<span class="tot">Total<em>${esc(t.total)}</em></span>` : ''}`;
-    const w = tip.offsetWidth;
-    tip.style.left = `${cx + 14 + w > r.width ? Math.max(0, cx - w - 14) : cx + 14}px`;
-    tip.style.top = `${Math.max(0, Math.min(y - 10, r.height - tip.offsetHeight))}px`;
+    tip.innerHTML = tipHtml(t); place(tip, r, cx, y);
+  };
+  // rings, segmented bars and ranked rows share one floating tooltip
+  let ft = null;
+  const floating = () => { if (!ft) { ft = document.createElement('div'); ft.className = 'ftip'; document.body.appendChild(ft); } return ft; };
+  const clearFloat = () => {
+    if (ft) ft.classList.remove('show');
+    document.querySelectorAll('.seg i.on,.rank li.on').forEach((e) => e.classList.remove('on'));
+    document.querySelectorAll('.ring circle[stroke-dasharray]').forEach((c) => c.removeAttribute('data-on'));
+  };
+  const float = (ev) => {
+    const hit = ev.target.closest && ev.target.closest('.ring svg,.seg,.rank li');
+    clearFloat(); if (!hit) return;
+    let t;
+    if (hit.matches('.ring svg')) {
+      let parts; try { parts = JSON.parse(hit.dataset.parts); } catch { return; }
+      const b = hit.getBoundingClientRect();
+      let a = Math.atan2(ev.clientY - (b.top + b.height / 2), ev.clientX - (b.left + b.width / 2)) + Math.PI / 2; if (a < 0) a += 2 * Math.PI;
+      let acc = 0; let k = parts.length - 1;
+      for (let i = 0; i < parts.length; i++) { acc += parts[i].frac; if (a / (2 * Math.PI) <= acc) { k = i; break; } }
+      t = parts[k]; const circles = hit.querySelectorAll('circle[stroke-dasharray]'); if (circles[k]) circles[k].setAttribute('data-on', '1');
+    } else if (hit.matches('.seg')) {
+      const items = [...hit.querySelectorAll('i')]; if (!items.length) return;
+      let best = items[0]; let bd = 1e9;
+      items.forEach((e) => { const b = e.getBoundingClientRect(); const d = Math.abs(b.left + b.width / 2 - ev.clientX); if (d < bd) { bd = d; best = e; } });
+      best.classList.add('on'); try { t = JSON.parse(best.dataset.tip); } catch { return; }
+    } else { hit.classList.add('on'); try { t = JSON.parse(hit.dataset.tip); } catch { return; } }
+    const f = floating(); f.innerHTML = tipHtml(t); f.classList.add('show');
+    const w = f.offsetWidth; const h = f.offsetHeight;
+    f.style.left = `${ev.clientX + 16 + w > innerWidth ? ev.clientX - w - 16 : ev.clientX + 16}px`;
+    f.style.top = `${Math.max(4, Math.min(ev.clientY - 12, innerHeight - h - 4))}px`;
   };
   document.addEventListener('pointermove', (ev) => {
     const chart = ev.target.closest && ev.target.closest('.chart');
     document.querySelectorAll('.cols.hot').forEach((c) => { if (!chart || !chart.contains(c)) hide(c); });
     if (chart) show(chart, ev);
+    float(ev);
   });
-  document.addEventListener('pointerleave', () => document.querySelectorAll('.cols.hot').forEach(hide), true);
-  document.addEventListener('pointercancel', () => document.querySelectorAll('.cols.hot').forEach(hide));
+  document.addEventListener('pointerleave', () => { document.querySelectorAll('.cols.hot').forEach(hide); clearFloat(); }, true);
+  document.addEventListener('pointercancel', () => { document.querySelectorAll('.cols.hot').forEach(hide); clearFloat(); });
 })();

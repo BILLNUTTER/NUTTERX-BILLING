@@ -450,12 +450,12 @@ const ispViews = (call, me, reload, repaint) => {
             <button class="ghost danger" data-do="removeUser" data-mac="${esc(u.macs.join(','))}">Delete</button></span>`
             : `<span><button data-do="suspend" data-id="${u.id}" data-value="${u.status !== 'suspended'}" class="ghost">${u.status === 'suspended' ? 'Resume' : 'Suspend'}</button>
             <button class="ghost danger" data-do="removeClient" data-id="${u.id}">Delete</button></span>`}</div>
+          <div class="stats">${stat('Downloaded', bytes(totals.down))}${stat('Uploaded', bytes(totals.up))}${stat('Time online', hours(totals.seconds))}</div>
+          ${panel('Live usage', liveGraph(live))}
           ${panel('Customer', `${table(['', '', ''], customer, '')}
             ${hot ? '<p class="muted">The customer enters the username and password on the WiFi page of a new device. Press Edit beside any detail to change just that one.</p>' : '<p class="muted">Press Edit beside any detail to change just that one.</p>'}`)}
           ${device}
           ${panel('Package and time', table(['', '', ''], account, ''))}
-          <div class="stats">${stat('Downloaded', bytes(totals.down))}${stat('Uploaded', bytes(totals.up))}${stat('Time online', hours(totals.seconds))}</div>
-          ${panel('Live usage', liveGraph(live))}
           ${panel('Usage by day', table(['Day', 'Package', 'Download', 'Upload', 'Time'],
             rows.map((r) => [esc(r.day), esc(r.packageName || '-'), bytes(r.down), bytes(r.up), hours(r.seconds)]), 'No usage recorded yet.'))}
           ${hot ? panel('Connections', table(['Package', 'Status', 'Started', 'Ends'],
@@ -548,7 +548,7 @@ const ispViews = (call, me, reload, repaint) => {
             ${panel('Renewal rate', ring([{ name: 'Returning clients', value: d.renewal.returning, color: 'var(--accent)' }, { name: 'First-time clients', value: d.renewal.buyers - d.renewal.returning, color: '#cbd5e1' }], `${d.renewal.rate}%`, 'renewed'))}
           </div>
           ${panel('Client lifecycle', lifeTotal
-            ? `<div class="seg">${lifeRows.map(([n, v, c]) => (v ? `<i style="flex:${v};background:${c}" title="${n}: ${v}"></i>` : '')).join('')}</div><div class="legend wide">${lifeRows.map(([n, v, c]) => `<span><b style="background:${c}"></b>${n}<em>${v}</em></span>`).join('')}</div>`
+            ? `<div class="seg">${lifeRows.map(([n, v, c]) => (v ? `<i style="flex:${v};background:${c}" data-tip="${esc(JSON.stringify({ label: n, rows: [['Clients', c, `${v} (${Math.round((v / lifeTotal) * 100)}%)`]] }))}"></i>` : '')).join('')}</div><div class="legend wide">${lifeRows.map(([n, v, c]) => `<span><b style="background:${c}"></b>${n}<em>${v}</em></span>`).join('')}</div>`
             : '<p class="empty">No clients yet.</p>', `<span class="muted">right now</span>`)}
           <div class="grid2">
             ${panel(`Top packages, ${d.monthName}`, rankBars(d.topPackages.map((x) => ({ name: x.name, value: x.amount, text: `${m(x.amount)} · ${x.sales} sold` }))))}

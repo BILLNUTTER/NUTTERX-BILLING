@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.2
+- User profile order: downloaded, uploaded, time online, then the live usage graph, then customer details
+- Live usage graph redrawn as a soft curve with crosshair and hover tooltip
+- Rings, lifecycle bar and ranked lists now react on hover with tooltips
+
 ## 0.15.1
 - Charts: crosshair lines, nearest-column hover along the whole vertical slice, live tooltip with all series and totals
 - Support button shortened to "Contact Support"
