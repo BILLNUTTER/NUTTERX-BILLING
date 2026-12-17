@@ -146,10 +146,10 @@ function shell() {
     return `${head}<a class="nav" href="#/${id}" data-view="${id}">${icon(v.icon)}${v.title}${fresh}</a>`;
   }).join('');
   const tabs = TABS[role].map((id) => `<a href="#/${id}" data-view="${id}">${icon(views[id].icon)}<span>${views[id].title}</span></a>`).join('');
-  app.innerHTML = `<div class="shell"><nav class="side"><a class="logo" href="/"><i>N</i>NUTTERX BILLING</a>${links}
+  app.innerHTML = `<div class="shell"><nav class="side"><a class="logo ${Season.occasion().hat ? `hat-${Season.occasion().hat}` : ''}" href="/"><i>N</i>NUTTERX BILLING</a>${links}
       <div class="who">${role === 'isp' ? `<div class="support">${SUPPORT_BUTTON}</div>` : ''}<div id="who"></div><button id="out">Sign out</button></div></nav>
     <div class="main">${me?.asAdmin ? `<div class="banner">You are viewing this ISP account as admin. <button class="small" id="back">Return to admin</button></div>` : ''}
-      <header class="top"><button type="button" id="menu" class="burger" aria-label="Open menu">${icon('menu')}</button><h1 id="title"></h1><span class="chip" id="sub"></span></header>
+      <header class="top"><button type="button" id="menu" class="burger" aria-label="Open menu">${icon('menu')}</button><h1 id="title"></h1><span class="chip ${Season.occasion().hat ? `hat-${Season.occasion().hat}` : ''}" id="sub"></span></header>
       <div class="content" id="view"></div></div><div class="shade"></div>
     <nav class="tabbar">${tabs}</nav></div>`;
   whoami();
@@ -211,6 +211,7 @@ async function go() {
     $('.side a[data-view=news] em')?.remove();
   }
   current = view;
+  Season.fx(role === 'isp' && id === 'overview' ? Season.occasion().fx : '');
   painted = '';
   peeking = true;
   const kept = view.render(...params);

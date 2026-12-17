@@ -75,7 +75,33 @@ router.get('/overview', async (req, res) => {
     Session.find(mine(req)).select('mac ip router createdAt').sort('-createdAt').lean(),
   ]);
   const clients = await Client.countDocuments(mine(req));
+  // money collected since the start of the viewer's day, hotspot vouchers and PPPoE sales
+  const since = Number(req.query.since) > 0 ? Number(req.query.since) : new Date().setHours(0, 0, 0, 0);
+  const [paidSessions, sales, counters] = await Promise.all([
+    Session.find(mine(req, { source: 'voucher' })).select('price createdAt').sort('-createdAt').limit(2000).lean(),
+    Sale.find(mine(req)).select('amount createdAt').sort('-createdAt').limit(2000).lean(),
+    Counter.find({ router: { $in: routers.map((r) => r._id) } }).select('samples').lean(),
+  ]);
+  const todayHotspot = paidSessions.filter((x) => +new Date(x.createdAt) >= since).reduce((n, x) => n + (x.price || 0), 0);
+  const todayPppoe = sales.filter((x) => +new Date(x.createdAt) >= since).reduce((n, x) => n + (x.amount || 0), 0);
+  for (const r of routers) if (isOnline(r)) await usage.watch(r); // readings arrive often while the overview is open
+  // all live speeds added together, in 5 second steps over the last 5 minutes
+  const STEP = 5000; const cutoff = Date.now() - 300000; const buckets = new Map();
+  for (const c of counters) {
+    const mine5 = new Map();
+    for (const x of c.samples || []) {
+      if (x.t < cutoff) continue;
+      const k = Math.floor(x.t / STEP); const b = mine5.get(k) || { d: 0, u: 0, n: 0 };
+      b.d += x.down; b.u += x.up; b.n += 1; mine5.set(k, b);
+    }
+    for (const [k, b] of mine5) { const t = buckets.get(k) || { down: 0, up: 0 }; t.down += b.d / b.n; t.up += b.u / b.n; buckets.set(k, t); }
+  }
+  const traffic = [...buckets].sort((a, b) => a[0] - b[0]).map(([k, v]) => ({ t: k * STEP, down: v.down, up: v.up }));
+  const onlineRouters = routers.filter(isOnline);
   res.json({
+    today: { revenue: todayHotspot + todayPppoe, hotspot: todayHotspot, pppoe: todayPppoe },
+    online: { hotspot: active, pppoe: onlineRouters.reduce((n, r) => n + (r.pppOnline || []).length, 0) },
+    traffic,
     stats: {
       clients, routers: routers.length, online: routers.filter(isOnline).length, packages, active, total, vouchers,
       customers: new Set(devices.map((d) => d.mac).map(clientIds(devices))).size,

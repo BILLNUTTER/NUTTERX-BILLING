@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16
+- Overview: three cards (revenue today, clients online %, routers online), each linking to its page
+- Time-of-day greeting; Kenyan holidays, Easter, Valentine and the festive season add a wish and decorations (snow, Santa hat on the business name, lights, confetti)
+- Live traffic graph of all routers combined, with the same hover crosshair as Analytics
+- New /overview fields: today, online, traffic
+
 ## 0.15.2
 - User profile order: downloaded, uploaded, time online, then the live usage graph, then customer details
 - Live usage graph redrawn as a soft curve with crosshair and hover tooltip

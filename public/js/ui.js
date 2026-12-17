@@ -150,8 +150,8 @@ const bytes = (n) => {
 };
 const hours = (secs) => (secs < 3600 ? `${Math.round(secs / 60)} min` : `${(secs / 3600).toFixed(1)} h`);
 
-function liveGraph(points) {
-  if (points.length < 2) return '<div class="empty">Waiting for traffic readings. They arrive every few seconds while this page is open and the user is online.</div>';
+function liveGraph(points, empty = 'Waiting for traffic readings. They arrive every few seconds while this page is open and the user is online.') {
+  if (points.length < 2) return `<div class="empty">${esc(empty)}</div>`;
   const max = niceMax(Math.max(0.1, ...points.flatMap((p) => [p.down, p.up])));
   const W = 600; const H = 200; const n = points.length;
   const X = (i) => (i / (n - 1)) * W; const Y = (v) => H - Math.min(1, v / max) * (H - 6) - 3;

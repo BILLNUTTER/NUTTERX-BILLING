@@ -343,3 +343,34 @@ td:last-child:has(button+button){min-width:200px;max-width:230px}
 .chart.line{height:auto}.chart.line .plot,.chart.line .axis{height:210px}.chart.line .plot{overflow:visible}
 .chart.line .plot svg{position:absolute;inset:0;width:100%;height:100%}
 .chart.line{margin-bottom:30px}
+
+/* Overview greeting, cards and seasons */
+.hello{position:relative;margin:0 0 16px;padding:2px 2px 0}
+.hello h2{font-size:22px;margin:0 0 4px}.hello p{margin:0;color:var(--muted)}.hello p b{color:var(--ink)}
+.hello .icons{font-size:20px;letter-spacing:2px;margin-left:6px}
+.lights{display:flex;justify-content:space-between;margin:-6px 0 12px;padding:0 4px;border-top:2px solid #5b6b66;border-radius:50%/10px 10px 0 0;height:20px}
+.lights i{width:8px;height:12px;border-radius:50% 50% 50% 50%/60% 60% 40% 40%;margin-top:2px;background:hsl(calc(var(--i)*47),80%,55%);box-shadow:0 0 8px 2px hsla(calc(var(--i)*47),90%,60%,.55);animation:twinkle 1.6s ease-in-out infinite;animation-delay:calc(var(--i)*-.19s)}
+@keyframes twinkle{50%{opacity:.35;transform:scale(.85)}}
+.stats.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+a.statlink{display:block;text-decoration:none;color:inherit;transition:transform .15s,box-shadow .15s}
+a.statlink:hover{transform:translateY(-2px);box-shadow:0 10px 26px rgba(15,60,45,.12)}
+a.statlink strong{font-size:30px}
+@media (max-width:560px){.stats.three{grid-template-columns:repeat(2,minmax(0,1fr))}.stats.three a:first-child{grid-column:1/-1}.hello h2{font-size:19px}}
+.fx{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:40}
+.fx i{position:absolute;top:-30px;font-style:normal;line-height:1;will-change:transform}
+.fx.snow i{color:#8fb8e3;text-shadow:0 0 4px rgba(255,255,255,.9)}
+.fx.fall i{animation-name:fall;animation-timing-function:linear;animation-iteration-count:infinite}
+.fx.confetti i,.fx.flag i{border-radius:2px}
+.fx.rise i{top:auto;bottom:-30px;color:#f43f5e;animation-name:rise;animation-timing-function:ease-in;animation-iteration-count:infinite}
+@keyframes fall{to{transform:translate(var(--dx),108vh) rotate(360deg)}}
+@keyframes rise{to{transform:translate(var(--dx),-108vh) rotate(25deg)}}
+@media (prefers-reduced-motion:reduce){.fx{display:none}.lights i{animation:none}}
+/* seasonal hats on the business name */
+.logo i,.chip i{position:relative;overflow:visible}
+.hat-santa .i-hat,.logo.hat-santa i::after,.chip.hat-santa i::after,.logo.hat-party i::after,.chip.hat-party i::after{content:"";position:absolute;pointer-events:none;background:no-repeat center/contain}
+.logo.hat-santa i::after{width:28px;height:22px;left:-8px;top:-13px;transform:rotate(-14deg);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 32'%3E%3Cpath d='M4 25C5 12 15 2 31 4c-4 4-5 9-3 19z' fill='%23d63031'/%3E%3Crect x='1.5' y='21' width='29' height='8' rx='4' fill='%23fff' stroke='%23e3e8e6'/%3E%3Ccircle cx='32' cy='5' r='4.5' fill='%23fff' stroke='%23e3e8e6'/%3E%3C/svg%3E")}
+.chip.hat-santa i::after{width:20px;height:16px;left:-6px;top:-10px;transform:rotate(-14deg);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 32'%3E%3Cpath d='M4 25C5 12 15 2 31 4c-4 4-5 9-3 19z' fill='%23d63031'/%3E%3Crect x='1.5' y='21' width='29' height='8' rx='4' fill='%23fff' stroke='%23e3e8e6'/%3E%3Ccircle cx='32' cy='5' r='4.5' fill='%23fff' stroke='%23e3e8e6'/%3E%3C/svg%3E")}
+.logo.hat-party i::after{width:22px;height:24px;left:-4px;top:-17px;transform:rotate(-10deg);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 34'%3E%3Cpath d='M15 3L4 31h22z' fill='%236d5ef5'/%3E%3Cpath d='M9 19h13l-2 6H7z' fill='%23fbbf24'/%3E%3Ccircle cx='15' cy='3' r='3' fill='%23f43f5e'/%3E%3C/svg%3E")}
+.chip.hat-party i::after{width:16px;height:18px;left:-2px;top:-13px;transform:rotate(-10deg);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 34'%3E%3Cpath d='M15 3L4 31h22z' fill='%236d5ef5'/%3E%3Cpath d='M9 19h13l-2 6H7z' fill='%23fbbf24'/%3E%3Ccircle cx='15' cy='3' r='3' fill='%23f43f5e'/%3E%3C/svg%3E")}
+.chip.hat-santa,.chip.hat-party{overflow:visible!important}
+.side .logo{overflow:visible}

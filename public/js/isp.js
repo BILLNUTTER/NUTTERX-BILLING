@@ -228,16 +228,29 @@ const ispViews = (call, me, reload, repaint) => {
     overview: {
       group: 'Main', title: 'Overview', icon: 'home', live: true,
       async render() {
-        const { stats, chart: days, recent } = await call('/overview');
+        const midnight = new Date().setHours(0, 0, 0, 0);
+        const { stats, recent, today, online, traffic } = await call(`/overview?since=${midnight}`);
         if (!hotspotPackages.length) call('/sessions').then((d) => { hotspotPackages = d.packages || []; }).catch(() => {});
         const steps = [
           [stats.routers > 0, 'Add a MikroTik router', '#/routers'], [stats.online > 0, 'Get the router online', '#/routers'],
           [stats.packages > 0, 'Have a package on the portal', '#/packages'], [stats.total > 0, 'Connect your first device', '#/help'],
         ];
-        return `<div class="stats">${stat('Users online', stats.active)}${stat('Routers online', `${stats.online} / ${stats.routers}`)}
-          ${stat('Hotspot clients', stats.customers, 'devices seen')}${stat('PPPoE clients', stats.clients)}${stat('Connections', stats.total, 'all time')}${stat('Unused vouchers', stats.vouchers)}</div>
-          <div class="grid2">${panel('Connections, last 7 days', chart(days))}
-          ${panel('Setup checklist', steps.map(([done, text, link]) => `<div class="check">${done ? badge('done', 'on') : badge('to do', 'warn')}<a href="${link}">${text}</a></div>`).join(''))}</div>
+        const g = Season.greeting(me().name);
+        const known = stats.customers + stats.clients;
+        const live = online.hotspot + online.pppoe;
+        const pct = known ? Math.min(100, Math.round((live / known) * 100)) : 0;
+        const cur = me().currency || 'KES';
+        const offline = stats.routers - stats.online;
+        const card = (href, label, value, hint) => `<a class="card statlink" href="${href}"><span class="muted">${esc(label)}</span><strong>${esc(value)}</strong><span class="muted">${esc(hint)}</span></a>`;
+        return `<div class="hello ${g.key ? `occ-${g.key}` : ''}">
+            ${g.lights ? '<div class="lights" aria-hidden="true">' + Array.from({ length: 24 }, (_, i) => `<i style="--i:${i}"></i>`).join('') + '</div>' : ''}
+            <h2>${esc(g.hello)}${g.icons ? ` <span class="icons">${esc(g.icons)}</span>` : ''}</h2>
+            <p>${g.headline ? `<b>${esc(g.headline)}</b> ` : ''}${esc(g.sub)}</p></div>
+          <div class="stats three">${card('#/analytics', 'Revenue today', money(today.revenue, cur), `Hotspot ${money(today.hotspot, cur)} · PPPoE ${money(today.pppoe, cur)}`)}
+          ${card('#/active', 'Clients online', `${pct}%`, `${online.hotspot} hotspot · ${online.pppoe} PPPoE online`)}
+          ${card('#/routers', 'Routers online', `${stats.online} / ${stats.routers}`, !stats.routers ? 'Add your first router' : offline ? `${offline} offline` : 'All online')}</div>
+          ${panel('Live traffic', liveGraph(traffic, 'Waiting for traffic readings. They arrive every few seconds while this page is open and clients are online.'), '<span class="muted">all routers together</span>')}
+          ${panel('Setup checklist', steps.map(([done, text, link]) => `<div class="check">${done ? badge('done', 'on') : badge('to do', 'warn')}<a href="${link}">${text}</a></div>`).join(''))}
           ${panel('Latest connections', table(sessionHead, sessionRows(recent), 'Nobody has connected yet.'))}`;
       },
       actions: { kick, removeUser, edit: editSession, suspend: suspendUser, copy: copyLink },
