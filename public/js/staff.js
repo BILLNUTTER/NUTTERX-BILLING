@@ -10,7 +10,6 @@ const staffViews = (call, reload) => {
   let isps = [];
   let plans = [];
   let planOptions = [];
-  let clients = { pppoe: [], hotspot: [] };
   const find = (id) => isps.find((i) => i._id === id);
   const patch = async (id, body, message) => { await call(`/isps/${id}`, { method: 'PATCH', body }); toast(message); reload(); };
   const planSelect = (value) => ({ name: 'plan', label: 'Billing package', value: value || '', wide: true, options: [['', 'None'], ...planOptions.map((p) => [p.id, p.name])] });
@@ -31,17 +30,18 @@ const staffViews = (call, reload) => {
         const { stats, chart: days, logs } = await call('/overview');
         return `<div class="stats">${stat('ISPs', stats.isps, `${stats.activeIsps} active`)}${stat('Routers online', `${stats.online} / ${stats.routers}`)}
           ${stat('Users online', stats.activeUsers)}${stat('Connections', stats.sessions, 'all time')}${stat('Billing packages', stats.packages)}${stat('Billed this month', stats.billed)}${stat('Received this month', stats.received)}</div>
-          <div class="grid2">${panel('Connections, last 7 days', chart(days))}${panel('Recent activity', logTable(logs, true))}</div>`;
+          ${panel('Connections, last 7 days', chart(days))}${panel('Recent activity', logTable(logs, true))}`;
       },
     },
     isps: {
       group: 'Manage', title: 'ISPs', icon: 'building',
       async render() {
         ({ isps, plans: planOptions } = await call('/isps'));
-        return panel('ISP accounts', table(['Business', 'Username', 'Sign-in link', 'Billing package', 'Balance', 'Routers', 'Online', 'Status', ''], isps.map((i) => [
-          `<b>${esc(i.name)}</b>`, esc(i.username), `<a href="${esc(i.link)}">${esc(i.link.replace(/^https?:\/\//, ''))}</a> ${actionButton('Copy', 'copy', { text: i.link })}`, esc(i.planName || '-'), esc(money(i.balance, i.currency)), i.routers, i.online,
+        return panel('ISP accounts', table(['Business', 'Sign-in link', 'Billing package', 'Balance', 'Status', ''], isps.map((i) => [
+          `<b>${esc(i.name)}</b><br><span class="muted">${esc(i.username)} · ${i.online} / ${i.routers} routers online</span>`,
+          `<span class="wrapcell"><a href="${esc(i.link)}">${esc(i.link.replace(/^https?:\/\//, ''))}</a> ${actionButton('Copy', 'copy', { text: i.link })}</span>`, esc(i.planName || '-'), esc(money(i.balance, i.currency)),
           i.active ? badge('active', 'on') : badge('suspended', 'off'),
-          actionButton('Open dashboard', 'open', { id: i._id }) + actionButton('Billing', 'billing', { id: i._id }) + actionButton('Edit', 'edit', { id: i._id })
+          actionButton('Open', 'open', { id: i._id }) + actionButton('Billing', 'billing', { id: i._id }) + actionButton('Edit', 'edit', { id: i._id })
             + actionButton(i.active ? 'Suspend' : 'Activate', 'toggle', { id: i._id }) + actionButton('Delete', 'remove', { id: i._id }, true),
         ]), 'No ISPs yet. Create the first one.'), `<span>${searchBox}</span><button data-do="add">New ISP</button>`);
       },
@@ -78,35 +78,6 @@ const staffViews = (call, reload) => {
         },
       },
     },
-    clients: {
-      group: 'Manage', title: 'Clients', icon: 'users',
-      async render() {
-        clients = await call('/clients');
-        return panel('Hotspot customers', table(['ISP', 'Device', 'IP', 'Visits', 'Last package', 'Last seen', 'Status', ''], clients.hotspot.map((c) => [
-          esc(c.ispName), `${esc(c.mac)}${c.macs.length > 1 ? ` <span class="muted">+${c.macs.length - 1}</span>` : ''}`, esc(c.ip || '-'), c.visits, esc(c.lastPackage || '-'), when(c.lastSeen),
-          c.online ? badge('online', 'on') : badge('offline'), actionButton('Delete', 'removeHotspot', { isp: c.isp, mac: c.macs.join(',') }, true),
-        ]), 'No hotspot customers yet.'), searchBox)
-          + panel('Home clients (PPPoE)', table(['ISP', 'Name', 'Username', 'Phone', 'Expires', 'Status', ''], clients.pppoe.map((c) => [
-            esc(c.ispName), esc(c.name), esc(c.username), esc(c.phone || '-'), when(c.expiresAt),
-            c.suspended ? badge('suspended', 'off') : new Date(c.expiresAt) > new Date() ? badge('active', 'on') : badge('expired', 'off'),
-            actionButton('Delete', 'removePppoe', { id: c.id }, true),
-          ]), 'No home clients yet.'), searchBox);
-      },
-      actions: {
-        async removeHotspot({ isp, mac }) {
-          if (!(await ask('Delete this customer? They are disconnected and their history is removed.', 'Delete client', true))) return;
-          await call('/customers/delete', { method: 'POST', body: { isp, mac } });
-          toast('Client deleted');
-          reload();
-        },
-        async removePppoe({ id }) {
-          if (!(await ask('Delete this home client and remove the login from the router?', 'Delete client', true))) return;
-          await call(`/clients/${id}`, { method: 'DELETE' });
-          toast('Client deleted');
-          reload();
-        },
-      },
-    },
     packages: {
       group: 'Manage', title: 'Packages', icon: 'box',
       async render() {
@@ -132,17 +103,6 @@ const staffViews = (call, reload) => {
           esc(r.ispName), esc(r.name), esc(r.board || '-'), esc(r.ports.map((p) => p.name).join(', ') || '-'), r.online ? badge('online', 'on') : badge('offline', 'off'), when(r.lastSeen),
         ]), 'No routers yet. ISPs add them from their dashboard.'), searchBox);
       },
-    },
-    sessions: {
-      group: 'Monitor', title: 'Users', icon: 'wifi', live: true,
-      async render() {
-        const { sessions } = await call('/sessions');
-        return panel('Latest connections', table(['ISP', 'Device', 'IP', 'Package', 'Status', 'Started', 'Ends', ''], sessions.map((s) => [
-          esc(s.ispName), esc(s.mac), esc(s.ip), esc(s.packageName || '-'), statusBadge(s.status), when(s.startedAt), when(s.expiresAt),
-          ['active', 'pending'].includes(s.status) ? actionButton('Disconnect', 'kick', { id: s._id }, true) : '',
-        ]), 'Nobody has connected yet.'), searchBox);
-      },
-      actions: { async kick({ id }) { await call(`/sessions/${id}/disconnect`, { method: 'POST' }); reload(); } },
     },
     activity: { group: 'System', title: 'Activity', icon: 'list', async render() { return panel('Activity log', logTable((await call('/logs')).logs, true), searchBox); } },
     settings: {

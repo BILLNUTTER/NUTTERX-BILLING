@@ -1,6 +1,14 @@
 # Changelog
 
+## 0.14
+- The sign-in link card is removed from Overview (it stays on Settings)
+- Clients → Hotspot tab has an Edit button (package and end time), next to Suspend and Delete
+- The admin portal no longer has Clients or Users pages; the admin opens an ISP's dashboard from ISPs instead
+- Navigation: **Active clients** (everyone online now, hotspot and PPPoE, plus past hotspot connections) and **Clients** (Hotspot tab: every device that connected, with block and delete; PPPoE tab: home clients with New PPPoE client)
+- The old Users, Customers and PPPoE clients pages are merged into these two
+
 ## 0.13
+- Admin ISPs list fits on screen (name, username and routers online in one cell); wide tables scroll inside their card on phones, no page overflow
 - New design: landing page (dashboard and profile previews, support cards, full footer), sign-in page and dashboard (cleaner sidebar, top bar with account chip, stat cards, tables)
 - Lists show only the customer's name: typed name, else the device name from the router, else the customer's username. The MAC address is inside the profile
 - Tap anywhere on a user's row to open the profile

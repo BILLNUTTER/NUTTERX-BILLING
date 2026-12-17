@@ -8,7 +8,6 @@ Sign in at `PUBLIC_URL/?billing=nutterxtech`.
 | ISPs | Create, edit, suspend, delete ISPs, assign a billing package, record payments, **Open dashboard** |
 | Packages | Your price list for ISPs: monthly fee, % of hotspot sales, fee per PPPoE client |
 | Routers | Check which routers are online |
-| Users | See the latest connections and disconnect a user |
 | Activity | Who changed what |
 | System | Server details and configuration warnings |
 

@@ -1,5 +1,9 @@
 // What changed in each version, newest first. "all" is shown to everyone.
 const RELEASES = [
+  { version: '0.14', title: 'Clients and Active clients',
+    all: [],
+    isp: ['Active clients: everyone online now, hotspot and PPPoE together, with past hotspot connections', 'Clients: hotspot and PPPoE clients on two tabs, replacing Users, Customers and PPPoE clients'],
+    admin: ['Admin portal no longer lists ISP clients and users; open an ISP\u2019s dashboard from ISPs to see them'] },
   { version: '0.13', title: 'Customers by device name',
     all: [],
     isp: ['Customers are listed by the device name your MikroTik reports, with the device address kept inside the profile'],
@@ -19,7 +23,7 @@ const RELEASES = [
   { version: '0.9', title: 'Reconnect, user options, support',
     all: [],
     isp: ['Customers with time left reconnect by themselves', 'Edit, suspend or delete any user', 'Used vouchers can be deleted', 'NUTTERX support contacts'],
-    admin: ['New Clients section: view and delete any ISP\u2019s customers'] },
+    admin: [] },
   { version: '0.8', title: 'Stronger hotspot sharing block',
     all: [],
     isp: [],
@@ -30,7 +34,7 @@ const RELEASES = [
     admin: [] },
   { version: '0.6', title: 'Your own sign-in link',
     all: ['Ready for hosting on Vercel: live graphs keep working across restarts'],
-    isp: ['Your own sign-in link, shown on Overview and Settings'],
+    isp: ['Your own sign-in link, shown on Settings'],
     admin: ['A sign-in link for every ISP on the ISPs page'] },
   { version: '0.5', title: 'Captive portal designs',
     all: ['One row per customer: the same device or IP is merged'],

@@ -7,12 +7,11 @@ Sign in at your own link, `PUBLIC_URL/<username>`. It is shown on Overview and S
 | Section | Use it to |
 |---|---|
 | Overview | Today's picture and a setup checklist |
-| Users | Who is online now, and past connections |
 | Routers | Link a MikroTik, choose ports, manage it, re-provision |
-| PPPoE clients | Home customers on a fixed wire |
+| Clients | Hotspot tab: every WiFi device that connected. PPPoE tab: home clients on a fixed wire |
 | Packages | Create what you sell: price, duration, download and upload speed |
 | Vouchers | Generate, print and delete codes |
-| Customers | People who have connected; block or unblock one |
+| Active clients | Who is online now (hotspot and PPPoE), and past connections |
 | Analytics | Usage by package, router and user: data, time, sales |
 | My subscription | What you pay NUTTERX and the payments recorded |
 | Captive portal | Choose a design, preview it, set the heading, steps and colour |
@@ -53,7 +52,7 @@ Each code works once. If the router never connects the device, the code becomes 
 ## Home customers (PPPoE)
 1. Routers → Change router settings → Ports: tick **PPPoE** on the port that goes to homes.
 2. Packages → New package → **PPPoE**, for example 1 month at 10 Mbps.
-3. PPPoE clients → **New client**: name, username, password, package, router.
+3. Clients → PPPoE tab → **New PPPoE client**: name, username, password, package, router.
 4. Set the customer's home router to PPPoE with that username and password.
 
 The client starts with one package period. **Renew** adds another when they pay you.
@@ -61,7 +60,7 @@ When it expires, or you **Suspend** them, the router refuses the login and drops
 The router must be able to reach the billing server for expiry to take effect.
 
 ## Watching a user
-Click a device under **Users**, or a name under **PPPoE clients**, to see a live speed graph and usage history.
+Click a name under **Active clients** or **Clients**, to see a live speed graph and usage history.
 Readings arrive every few seconds while the page is open. History starts from this version.
 
 ## Hotspot sharing

@@ -438,7 +438,7 @@ router.get('/customers', async (req, res) => {
   const id = clientIds(sessions);
   const map = new Map();
   for (const s of sessions) { // newest first
-    const c = map.get(id(s.mac)) || { id: s._id, mac: s.mac, ip: s.ip, macs: new Set(), visits: 0, lastSeen: s.createdAt, lastPackage: s.packageName, online: false };
+    const c = map.get(id(s.mac)) || { id: s._id, ends: s.expiresAt, pkg: s.package, mac: s.mac, ip: s.ip, macs: new Set(), visits: 0, lastSeen: s.createdAt, lastPackage: s.packageName, online: false };
     c.macs.add(s.mac);
     c.visits += 1;
     c.firstSeen = s.createdAt;
@@ -447,7 +447,8 @@ router.get('/customers', async (req, res) => {
   }
   const known = new Set(sessions.map((s) => s.mac));
   for (const mac of req.isp.blockedMacs) if (!known.has(mac)) map.set(mac, { mac, macs: new Set([mac]), visits: 0 });
-  res.json({ customers: [...map.values()].map((c) => ({ ...c, macs: [...c.macs], person: [...c.macs].map(who).find(Boolean) || '', blocked: [...c.macs].some((m) => req.isp.blockedMacs.includes(m)) })) });
+  const hp = await Package.find(mine(req, { type: { $ne: 'pppoe' } })).lean();
+  res.json({ packages: hp.map((p) => ({ id: p._id, name: p.name })), customers: [...map.values()].map((c) => ({ ...c, macs: [...c.macs], person: [...c.macs].map(who).find(Boolean) || '', blocked: [...c.macs].some((m) => req.isp.blockedMacs.includes(m)) })) });
 });
 
 // mac may be a comma separated list: every address one client has used

@@ -135,7 +135,7 @@ async function showLogin() {
 
 /* Dashboard frame */
 // shortcuts in the bar at the bottom of phone screens
-const TABS = { isp: ['overview', 'active', 'routers', 'packages'], staff: ['overview', 'isps', 'sessions', 'routers'] };
+const TABS = { isp: ['overview', 'active', 'clients', 'routers'], staff: ['overview', 'isps', 'packages', 'routers'] };
 const seenRelease = () => { try { return localStorage.getItem('nx-release'); } catch { return null; } };
 
 function shell() {

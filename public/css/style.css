@@ -243,3 +243,15 @@ td:last-child:has(button){text-align:right}
 .side a.nav{padding:7px 11px}.side h4{margin:14px 10px 4px}
 .side .who{padding-top:12px}.side .who #who{font-weight:600;color:#fff}
 th:last-child:empty{width:1%}
+
+/* wide tables scroll inside their card instead of stretching the page */
+.grid2>*,.card,.content{min-width:0}
+@media (max-width:860px){.grid2{grid-template-columns:minmax(0,1fr)}}
+
+/* several action buttons in the last column wrap instead of being cut off */
+td:last-child:has(button+button){white-space:normal;min-width:230px;max-width:300px}
+td:last-child:has(button+button) button{margin:2px}
+.stats{grid-template-columns:repeat(auto-fit,minmax(124px,1fr))}
+.wrapcell{display:inline-block;max-width:190px;white-space:normal;word-break:break-all;line-height:1.9}
+.wrapcell{max-width:none;word-break:normal;line-height:1.5;white-space:nowrap}
+td:last-child:has(button+button){min-width:200px;max-width:230px}
