@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.2
+- What's new: ISPs see only technical changes that affect their customers' WiFi (hotspot, sign-in, portal, MikroTik); every dashboard and system improvement is for staff only
+
+## 0.17.1
+- What's new: ISPs see only important changes; staff see every change (admin, common and ISP notes)
+
 ## 0.17
 - ISP dashboard uses clean paths (/name/portal, /isp/clients, /portal on a subdomain); old #/ links still work and are rewritten. Admin portal keeps #/ because its key is in the address
 - Hotspot clients are online only while the router is reachable and lists them (Session.seenAt, 3 min); applies to Active clients, Clients, Overview, router cards, Analytics and the admin overview

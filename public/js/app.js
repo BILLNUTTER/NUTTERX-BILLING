@@ -21,6 +21,8 @@ function nav(path, replace = false) {
 window.nav = nav; window.where = where;
 // addresses from before, such as /nutterx#/portal, become /nutterx/portal
 if (BASE !== null && location.hash.startsWith('#/')) history.replaceState({}, '', hrefOf(location.hash.slice(1)));
+// the newest version that has something to tell this kind of account
+const newest = () => RELEASES.find((r) => notesFor(r, role === 'staff' ? 'admin' : 'isp').length) || RELEASES[0];
 const store = role === 'staff' ? 'nx-staff-token' : `nx-isp-${slug}-token`;
 const app = $('#app');
 let token = sessionStorage.getItem(store);
@@ -159,7 +161,7 @@ function shell() {
   let group = '';
   const links = Object.entries(views).filter(([, v]) => !v.hidden).map(([id, v]) => {
     const head = v.group !== group ? `<h4>${(group = v.group)}</h4>` : '';
-    const fresh = id === 'news' && seenRelease() !== RELEASES[0].version ? '<em>new</em>' : '';
+    const fresh = id === 'news' && seenRelease() !== newest().version ? '<em>new</em>' : '';
     return `${head}<a class="nav" href="#/${id}" data-view="${id}">${icon(v.icon)}${v.title}${fresh}</a>`;
   }).join('');
   const tabs = TABS[role].map((id) => `<a href="#/${id}" data-view="${id}">${icon(views[id].icon)}<span>${views[id].title}</span></a>`).join('');
@@ -226,7 +228,7 @@ async function go() {
   const section = view.parent || id;
   document.querySelectorAll('[data-view]').forEach((a) => a.classList.toggle('active', a.dataset.view === section));
   if (id === 'news') {
-    try { localStorage.setItem('nx-release', RELEASES[0].version); } catch { /* storage off */ }
+    try { localStorage.setItem('nx-release', newest().version); } catch { /* storage off */ }
     $('.side a[data-view=news] em')?.remove();
   }
   current = view;
