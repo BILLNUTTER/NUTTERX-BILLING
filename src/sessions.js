@@ -5,6 +5,14 @@ const { pollSeconds, idlePollSeconds } = require('./config');
 const ONLINE_MS = Math.max(30, idlePollSeconds * 3, pollSeconds * 4) * 1000;
 const isOnline = (router) => !!router.lastSeen && Date.now() - router.lastSeen.getTime() < ONLINE_MS;
 const OPEN = ['pending', 'active'];
+// A hotspot session counts as online only while its router is reachable and still lists the device.
+// Without this, a router switched off for days would keep showing everyone as online until their package ended.
+const SEEN_MS = 180000;
+const hotspotOnline = (session, router) => {
+  if (session.status !== 'active' || !router || !isOnline(router)) return false;
+  const last = Math.max(+new Date(session.seenAt || 0), +new Date(session.startedAt || 0));
+  return Date.now() - last < SEEN_MS;
+};
 
 // A new connection from a device replaces whatever it had before
 async function replace(isp, mac, ip, routerId) {
@@ -106,4 +114,4 @@ async function sweep() {
   for (const c of await Client.find({ live: true, expiresAt: { $lte: new Date() } })) await syncClient(c);
 }
 
-module.exports = { accountFor, connect, disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN };
+module.exports = { accountFor, connect, disconnect, extend, readExpiry, syncClient, sweep, isOnline, hotspotOnline, OPEN };

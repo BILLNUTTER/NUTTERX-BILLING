@@ -4,6 +4,23 @@ const billingKey = new URLSearchParams(location.search).get('billing');
 const role = billingKey === null ? 'isp' : 'staff';
 const pathName = decodeURIComponent(location.pathname.split('/')[1] || '').toLowerCase();
 const slug = role === 'staff' ? '' : $('meta[name=isp]').content || (['isp', 'app.html'].includes(pathName) ? '' : pathName);
+// ISPs get clean addresses such as /nutterx/portal; the admin portal keeps its key in the address, so it keeps #/pages
+const first = decodeURIComponent(location.pathname.split('/')[1] || '').toLowerCase();
+const BASE = role === 'staff' ? null : (first && ['isp', slug].includes(first) ? `/${location.pathname.split('/')[1]}` : '');
+const where = () => (BASE === null ? location.hash.slice(1) : location.pathname.slice(BASE.length)) || '/';
+const hrefOf = (path) => (BASE === null ? `#${path}` : `${BASE}${path}`);
+const fixLinks = (root) => {
+  if (BASE === null) return;
+  root.querySelectorAll('a[href^="#/"]').forEach((a) => { a.dataset.nav = a.getAttribute('href').slice(1); a.setAttribute('href', hrefOf(a.dataset.nav)); });
+};
+function nav(path, replace = false) {
+  if (BASE === null) { location.hash = path; return; }
+  history[replace ? 'replaceState' : 'pushState']({}, '', hrefOf(path));
+  if (token && $('#view')) go();
+}
+window.nav = nav; window.where = where;
+// addresses from before, such as /nutterx#/portal, become /nutterx/portal
+if (BASE !== null && location.hash.startsWith('#/')) history.replaceState({}, '', hrefOf(location.hash.slice(1)));
 const store = role === 'staff' ? 'nx-staff-token' : `nx-isp-${slug}-token`;
 const app = $('#app');
 let token = sessionStorage.getItem(store);
@@ -162,7 +179,7 @@ function whoami() {
 }
 
 const route = () => {
-  const [name, ...params] = location.hash.slice(2).split('/'); // for example #/user/hotspot/<id>
+  const [name, ...params] = where().replace(/^\//, '').split('/'); // for example /user/hotspot/<id>
   const id = name in views ? name : 'overview';
   return { id, params, view: views[id] };
 };
@@ -173,6 +190,7 @@ function paint(html) {
   if (!box || html === painted) return;
   const search = $('#view .search')?.value || '';
   box.innerHTML = painted = html;
+  fixLinks(box);
   if (search && $('#view .search')) { $('#view .search').value = search; filter($('#view .search')); }
 }
 
@@ -202,6 +220,7 @@ async function go() {
   const { id, params, view } = route();
   const turn = ++drawing;
   closeModal();
+  fixLinks(app);
   $('.shell').classList.remove('open');
   $('#title').textContent = view.title;
   const section = view.parent || id;
@@ -252,8 +271,15 @@ async function busy(button, work) {
 app.addEventListener('click', (e) => {
   const row = e.target.closest('#view tbody tr');
   if (!row || e.target.closest('a,button,input,select,label,textarea')) return;
-  const link = row.querySelector('a[href^="#/user/"]');
-  if (link) location.hash = link.getAttribute('href').slice(1);
+  const link = row.querySelector('a[data-nav^="/user/"], a[href^="#/user/"]');
+  if (link) nav(link.dataset.nav || link.getAttribute('href').slice(1));
+});
+// links inside the dashboard change the page without reloading it
+app.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-nav]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  e.preventDefault();
+  nav(a.dataset.nav);
 });
 app.addEventListener('click', async (e) => {
   if (e.target.closest('#out')) return logout();
@@ -287,7 +313,8 @@ app.addEventListener('submit', async (e) => {
   e.preventDefault();
   await busy(e.submitter, () => current.forms[form.dataset.form](formData(form), form));
 });
-window.addEventListener('hashchange', () => { if (token && $('#view')) go(); });
+window.addEventListener('hashchange', () => { if (BASE === null && token && $('#view')) go(); });
+window.addEventListener('popstate', () => { if (BASE !== null && token && $('#view')) go(); });
 
 async function start() {
   loadAnswers();

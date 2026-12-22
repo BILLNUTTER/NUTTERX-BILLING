@@ -61,20 +61,20 @@ const ispViews = (call, me, reload, repaint) => {
     if (!(await ask('Delete this user? They are disconnected and their history is removed.', 'Delete user', true))) return;
     await call('/customers/delete', { method: 'POST', body: { mac } });
     toast('User deleted');
-    if (location.hash.startsWith('#/user/')) location.hash = '#/clients'; else reload();
+    if (where().startsWith('/user/')) nav('/clients'); else reload();
   };
   const clientSuspend = async ({ id, value }) => { await call(`/clients/${id}/suspend`, { method: 'POST', body: { suspended: value === 'true' } }); reload(); };
   const clientRemove = async ({ id }) => {
     if (!(await ask('Delete this home client and remove the login from the router?', 'Delete client', true))) return;
     await call(`/clients/${id}`, { method: 'DELETE' });
     toast('Client deleted');
-    if (location.hash.startsWith('#/user/')) location.hash = '#/clients'; else reload();
+    if (where().startsWith('/user/')) nav('/clients'); else reload();
   };
   // one handler for the Suspend button of a hotspot device (mac) or a home client (id)
   const suspendAny = (d) => (d.mac ? suspendUser(d) : clientSuspend(d));
   let clientTab = 'hotspot';
   const sessionRows = (sessions) => sessions.map((s) => [
-    userLink('hotspot', s._id, s.person || s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), when(s.expiresAt),
+    userLink('hotspot', s._id, s.person || s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status === 'active' && s.online === false ? 'offline' : s.status), when(s.expiresAt),
     actionButton('Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' })
       + actionButton(s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked })
       + actionButton('Delete', 'removeUser', { mac: s.mac }, true),
@@ -179,7 +179,7 @@ const ispViews = (call, me, reload, repaint) => {
     async remove({ id }) {
       if (!(await ask('Delete this router and its connection history?', 'Delete router', true))) return;
       await call(`/routers/${id}`, { method: 'DELETE' });
-      if (location.hash.startsWith('#/routersettings')) location.hash = '#/routers'; else reload();
+      if (where().startsWith('/routersettings')) nav('/routers'); else reload();
     },
   };
   const routerChanges = {
@@ -261,10 +261,10 @@ const ispViews = (call, me, reload, repaint) => {
         const [{ sessions, packages: list }, pppoe] = await Promise.all([call('/sessions'), call('/clients')]);
         hotspotPackages = list || [];
         clientData = pppoe;
-        const online = sessions.filter((s) => ['active', 'pending'].includes(s.status));
+        const online = sessions.filter((s) => s.status === 'pending' || (s.status === 'active' && s.online));
         const homes = pppoe.clients.filter((c) => c.online && !c.suspended);
         const rows = [
-          ...online.map((s) => [userLink('hotspot', s._id, s.person || s.mac), badge('Hotspot'), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), s.status === 'active' ? uptime(s.startedAt) : '-', when(s.expiresAt),
+          ...online.map((s) => [userLink('hotspot', s._id, s.person || s.mac), badge('Hotspot'), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), s.status === 'active' && s.online ? uptime(s.startedAt) : '-', when(s.expiresAt),
             actionButton('Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' })
               + actionButton(s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked })
               + actionButton('Delete', 'removeUser', { mac: s.mac }, true)]),
@@ -334,7 +334,7 @@ const ispViews = (call, me, reload, repaint) => {
             if (!r.lastSeen) waiting.add(r.id);
             else if (waiting.delete(r.id) && r.configStatus === 'new') go = r.id;
           }
-          if (go) { location.hash = `#/routersettings/${go}`; toast('Router linked. Choose its ports.'); }
+          if (go) { nav(`/routersettings/${go}`); toast('Router linked. Choose its ports.'); }
         }
         return this.local();
       },
@@ -343,7 +343,7 @@ const ispViews = (call, me, reload, repaint) => {
       actions: {
         add: () => modal('Add router', [{ name: 'name', label: 'Router name', required: true, maxlength: 40, wide: true }], 'Add router',
           async (body) => { await call('/routers', { method: 'POST', body }); reload(); }),
-        analytics({ id }) { routerFilter = id; location.hash = '#/analytics'; },
+        analytics({ id }) { routerFilter = id; nav('/analytics'); },
         copy: routerActions.copy,
       },
     },
@@ -368,7 +368,7 @@ const ispViews = (call, me, reload, repaint) => {
           if (!(await ask('Apply these ports now? Devices on the changed ports will disconnect for a moment.', 'Apply ports'))) return;
           await call(`/routers/${form.dataset.id}/ports`, { method: 'PUT', body: { ports } });
           toast('Sending to the router…');
-          location.hash = '#/routers';
+          nav('/routers');
         },
       },
     },

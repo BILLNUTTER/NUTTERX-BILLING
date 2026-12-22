@@ -16,7 +16,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { Sale, Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Usage, Counter } = require('../models');
 const { sign, requireRole, loginLimit } = require('../auth');
-const { accountFor, disconnect, extend, readExpiry, syncClient, sweep, isOnline, OPEN } = require('../sessions');
+const { accountFor, disconnect, extend, readExpiry, syncClient, sweep, isOnline, hotspotOnline, OPEN } = require('../sessions');
 const { installCommand, winboxAddress, PORT_NAME } = require('../mikrotik');
 const { hub } = require('../config');
 const usage = require('../usage');
@@ -73,7 +73,8 @@ const sessionList = async (filter, limit = 200, blocked = []) => {
   ]);
   const names = new Map(routers.map((r) => [String(r._id), r.name]));
   const who = whoIs(accounts, routers);
-  return sessions.map((s) => ({ ...s, routerName: names.get(String(s.router)) || '-', blocked: blocked.includes(s.mac), person: who(s.mac) }));
+  const byId = new Map(routers.map((r) => [String(r._id), r]));
+  return sessions.map((s) => ({ ...s, routerName: names.get(String(s.router)) || '-', blocked: blocked.includes(s.mac), person: who(s.mac), online: hotspotOnline(s, byId.get(String(s.router))) }));
 };
 
 router.get('/me', (req, res) => res.json(meView(req.isp, req.asAdmin)));
@@ -82,9 +83,9 @@ router.get('/overview', async (req, res) => {
   await sweep();
   const since = Number(req.query.since) > 0 ? Number(req.query.since) : new Date().setHours(0, 0, 0, 0);
   const sinceDate = new Date(since);
-  const [routers, packages, active, total, vouchers, recent, customers, clients, paidToday, salesToday] = await Promise.all([
+  const [routers, packages, openSessions, total, vouchers, recent, customers, clients, paidToday, salesToday] = await Promise.all([
     Router.find(mine(req)), Package.countDocuments(mine(req, { active: true })),
-    Session.countDocuments(mine(req, { status: 'active' })), Session.countDocuments(mine(req, { status: { $ne: 'failed' } })),
+    Session.find(mine(req, { status: 'active' })).select('router seenAt startedAt status').lean(), Session.countDocuments(mine(req, { status: { $ne: 'failed' } })),
     Voucher.countDocuments(mine(req, { status: 'unused' })), sessionList(mine(req), 40, req.isp.blockedMacs),
     // how many different people have connected changes slowly, so it is worked out once a minute
     memo(`customers:${req.isp._id}`, 60000, async () => {
@@ -95,6 +96,8 @@ router.get('/overview', async (req, res) => {
     Session.find(mine(req, { source: 'voucher', createdAt: { $gte: sinceDate } })).select('price').lean(),
     Sale.find(mine(req, { createdAt: { $gte: sinceDate } })).select('amount').lean(),
   ]);
+  const byRouter = new Map(routers.map((r) => [String(r._id), r]));
+  const active = openSessions.filter((x) => hotspotOnline(x, byRouter.get(String(x.router)))).length; // devices that are really connected now
   const counters = await Counter.find({ router: { $in: routers.map((r) => r._id) } }).select('samples').lean();
   const todayHotspot = paidToday.reduce((n, x) => n + (x.price || 0), 0);
   const todayPppoe = salesToday.reduce((n, x) => n + (x.amount || 0), 0);
@@ -202,7 +205,7 @@ router.get('/routers', async (req, res) => {
   res.json({
     routers: await Promise.all(routers.map(async (r) => ({
       ...routerView(r),
-      users: await Session.countDocuments({ router: r._id, status: 'active' }),
+      users: (await Session.find({ router: r._id, status: 'active' }).select('seenAt startedAt status').lean()).filter((x) => hotspotOnline(x, r)).length,
       clients: await Client.countDocuments({ router: r._id }),
     }))),
   });
@@ -485,7 +488,7 @@ router.get('/customers', async (req, res) => {
     c.macs.add(s.mac);
     c.visits += 1;
     c.firstSeen = s.createdAt;
-    c.online = c.online || s.status === 'active';
+    c.online = c.online || hotspotOnline(s, nases.find((n) => String(n._id) === String(s.router)));
     map.set(id(s.mac), c);
   }
   const known = new Set(sessions.map((s) => s.mac));
@@ -558,7 +561,7 @@ router.get('/profile-of/:kind/:id', async (req, res) => {
       packageId: String(item.package || ''), blocked: hotspot && macs.some((m) => req.isp.blockedMacs.includes(m)),
       packageName: hotspot ? item.packageName : pkg?.name, router: nas?.name || '-', ip: item.ip, username: item.username,
       status: hotspot ? item.status : item.suspended ? 'suspended' : item.expiresAt > new Date() ? 'active' : 'expired',
-      online: hotspot ? item.status === 'active' : !!nas && isOnline(nas) && nas.pppOnline.includes(item.username),
+      online: hotspot ? hotspotOnline(item, nas) : !!nas && isOnline(nas) && nas.pppOnline.includes(item.username),
       startedAt: item.startedAt || item.createdAt, expiresAt: item.expiresAt,
     },
     live: nas ? await usage.live(nas._id, item.username) : [],
@@ -711,7 +714,8 @@ async function analytics(req) {
   const topDownloaders = [...byUser.values()].sort((a, b) => b.down - a.down).slice(0, 5);
 
   // router health
-  const online = sessions.filter((x) => x.status === 'active');
+  const routerById = new Map(routers.map((r) => [String(r._id), r]));
+  const online = sessions.filter((x) => hotspotOnline(x, routerById.get(String(x.router))));
   const health = routers.filter((r) => !only || r.id === only.id).map((r) => ({
     id: r.id, name: r.name, online: isOnline(r), cpu: Number(r.info?.cpu) || 0, bootAt: r.info?.bootAt || null, board: r.info?.board || '',
     version: r.info?.version || '', hotspotOnline: online.filter((x) => String(x.router) === String(r._id)).length, pppoeOnline: (r.pppOnline || []).length,

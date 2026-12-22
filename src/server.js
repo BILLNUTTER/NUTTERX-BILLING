@@ -86,7 +86,19 @@ app.get('/', (req, res) => {
 app.get('/isp', (req, res) => sendDashboard(res));
 // files whose address carries a version never change, so browsers may keep them
 app.use(express.static(pub, { index: false, setHeaders: (res) => { if (res.req.query.v) res.set('Cache-Control', 'public, max-age=31536000, immutable'); } }));
+// pages inside the dashboard: /<username>/portal, /isp/clients, or /portal on an ISP's own subdomain
+const ASSETS = new Set(['api', 'css', 'js', 'fonts', 'favicon']);
+app.get('/:slug/*rest', (req, res, next) => {
+  const slug = req.params.slug.toLowerCase();
+  const own = subdomain(req.hostname);
+  if (own && !ASSETS.has(slug)) return sendDashboard(res, own);
+  if (slug === 'isp') return sendDashboard(res);
+  if (!NAME.test(slug) || RESERVED.has(slug) || /\.(js|css|html|ico|png|svg|txt|json|map|php)$/.test(slug)) return next();
+  sendDashboard(res, slug);
+});
 app.get('/:slug', (req, res, next) => {
+  const own = subdomain(req.hostname);
+  if (own && !/\.[a-z0-9]+$/i.test(req.params.slug) && !ASSETS.has(req.params.slug.toLowerCase())) return sendDashboard(res, own);
   const slug = req.params.slug.toLowerCase();
   if (!NAME.test(slug) || RESERVED.has(slug) || /\.(js|css|html|ico|png|svg|txt|json|map|php)$/.test(slug)) return next();
   sendDashboard(res, slug);

@@ -32,6 +32,8 @@ async function record(nas, body) {
       if (!s) continue;
       label = s.mac;
       packageName = s.packageName;
+      s.seenAt = new Date(now);
+      await s.save();
       justStarted = now - s.startedAt?.getTime() < 120000;
     } else {
       ppp.push(username);

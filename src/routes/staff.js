@@ -6,7 +6,7 @@ const os = require('os');
 const config = require('../config');
 const { Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage } = require('../models');
 const { sign, requireRole, safeEqual, loginLimit } = require('../auth');
-const { isOnline, disconnect, OPEN } = require('../sessions');
+const { isOnline, hotspotOnline, disconnect, OPEN } = require('../sessions');
 const { statement } = require('../billing');
 const { log, seedIsp, weekChart, onePerClient, clientIds } = require('../lib');
 const { ispLink, NEW_NAME, RESERVED } = require('../links');
@@ -31,11 +31,13 @@ const withIsp = (rows, isps) => {
 const ispList = () => Isp.find().select('name username active phone email createdAt plan currency').sort('-createdAt').lean();
 
 router.get('/overview', async (req, res) => {
-  const [isps, routers, activeUsers, sessions, packages, chart, logs] = await Promise.all([
-    ispList(), Router.find(), Session.countDocuments({ status: 'active' }),
+  const [isps, routers, openSessions, sessions, packages, chart, logs] = await Promise.all([
+    ispList(), Router.find(), Session.find({ status: 'active' }).select('router seenAt startedAt status').lean(),
     Session.countDocuments({ status: { $ne: 'failed' } }), Plan.countDocuments(), weekChart({}),
     Log.find().sort('-createdAt').limit(8).lean(),
   ]);
+  const byRouter = new Map(routers.map((r) => [String(r._id), r]));
+  const activeUsers = openSessions.filter((x) => hotspotOnline(x, byRouter.get(String(x.router)))).length;
   const bills = await Promise.all(isps.map(statement));
   const total = (key) => Math.round(bills.reduce((n, b) => n + b[key], 0) * 100) / 100;
   res.json({

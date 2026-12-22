@@ -106,6 +106,7 @@ const Session = model('Session', indexed(new Schema({
   voucher: { type: Schema.Types.ObjectId, ref: 'Voucher' },
   status: { type: String, enum: ['pending', 'active', 'failed', 'expired', 'disconnected', 'replaced'], default: 'pending' },
   startedAt: Date,
+  seenAt: Date, // last time the router listed this device as signed in
   expiresAt: Date,
 }, opts), { isp: 1, createdAt: -1 }, { status: 1, expiresAt: 1 }, { router: 1, mac: 1 }));
 

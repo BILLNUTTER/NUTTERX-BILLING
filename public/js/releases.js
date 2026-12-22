@@ -1,5 +1,9 @@
 // What changed in each version, newest first. "all" is shown to everyone.
 const RELEASES = [
+  { version: '0.17', title: 'Online status follows the router',
+    all: [],
+    isp: ['A client counts as online only while the MikroTik is reachable and still lists the device, so a router switched off no longer leaves clients showing online','Dashboard pages have clean addresses such as /yourname/portal'],
+    admin: [] },
   { version: '0.16.1', title: 'Lighter on MikroTik CPU',
     all: [],
     isp: ['Routers ask for work every 10 seconds when idle and every 5 seconds only while there is work or someone is watching','Usage and port reports are requested less often, and the CPU figure shows the steady load instead of a brief spike'],

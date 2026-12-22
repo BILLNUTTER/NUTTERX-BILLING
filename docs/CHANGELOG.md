@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17
+- ISP dashboard uses clean paths (/name/portal, /isp/clients, /portal on a subdomain); old #/ links still work and are rewritten. Admin portal keeps #/ because its key is in the address
+- Hotspot clients are online only while the router is reachable and lists them (Session.seenAt, 3 min); applies to Active clients, Clients, Overview, router cards, Analytics and the admin overview
+
 ## 0.16.2
 - Overview: slimmer queries (no unused weekly chart, only today's payments, 40 recent rows, customer count cached 1 min, routers watched in parallel); refreshes every 4 s
 - Analytics: identical requests share one result for 15 s; opened ahead of time with the other pages
