@@ -1,4 +1,16 @@
 // ISP dashboard API
+// Answers that are costly to work out are kept briefly and shared by requests that arrive together
+const kept = new Map();
+async function memo(key, ms, work) {
+  const hit = kept.get(key);
+  if (hit && Date.now() - hit.at < ms) return hit.value;
+  if (hit?.pending) return hit.pending;
+  const pending = work().then((value) => { kept.set(key, { at: Date.now(), value }); return value; }, (err) => { kept.delete(key); throw err; });
+  kept.set(key, { at: hit?.at || 0, value: hit?.value, pending });
+  return pending;
+}
+setInterval(() => { for (const [k, v] of kept) if (Date.now() - v.at > 120000 && !v.pending) kept.delete(k); }, 60000).unref();
+
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
@@ -68,23 +80,26 @@ router.get('/me', (req, res) => res.json(meView(req.isp, req.asAdmin)));
 
 router.get('/overview', async (req, res) => {
   await sweep();
-  const [routers, packages, active, total, vouchers, chart, recent, devices] = await Promise.all([
+  const since = Number(req.query.since) > 0 ? Number(req.query.since) : new Date().setHours(0, 0, 0, 0);
+  const sinceDate = new Date(since);
+  const [routers, packages, active, total, vouchers, recent, customers, clients, paidToday, salesToday] = await Promise.all([
     Router.find(mine(req)), Package.countDocuments(mine(req, { active: true })),
     Session.countDocuments(mine(req, { status: 'active' })), Session.countDocuments(mine(req, { status: { $ne: 'failed' } })),
-    Voucher.countDocuments(mine(req, { status: 'unused' })), weekChart(mine(req)), sessionList(mine(req), 100, req.isp.blockedMacs),
-    Session.find(mine(req)).select('mac ip router createdAt').sort('-createdAt').lean(),
+    Voucher.countDocuments(mine(req, { status: 'unused' })), sessionList(mine(req), 40, req.isp.blockedMacs),
+    // how many different people have connected changes slowly, so it is worked out once a minute
+    memo(`customers:${req.isp._id}`, 60000, async () => {
+      const devices = await Session.find(mine(req)).select('mac ip router createdAt').sort('-createdAt').limit(20000).lean();
+      return new Set(devices.map((d) => d.mac).map(clientIds(devices))).size;
+    }),
+    Client.countDocuments(mine(req)),
+    Session.find(mine(req, { source: 'voucher', createdAt: { $gte: sinceDate } })).select('price').lean(),
+    Sale.find(mine(req, { createdAt: { $gte: sinceDate } })).select('amount').lean(),
   ]);
-  const clients = await Client.countDocuments(mine(req));
-  // money collected since the start of the viewer's day, hotspot vouchers and PPPoE sales
-  const since = Number(req.query.since) > 0 ? Number(req.query.since) : new Date().setHours(0, 0, 0, 0);
-  const [paidSessions, sales, counters] = await Promise.all([
-    Session.find(mine(req, { source: 'voucher' })).select('price createdAt').sort('-createdAt').limit(2000).lean(),
-    Sale.find(mine(req)).select('amount createdAt').sort('-createdAt').limit(2000).lean(),
-    Counter.find({ router: { $in: routers.map((r) => r._id) } }).select('samples').lean(),
-  ]);
-  const todayHotspot = paidSessions.filter((x) => +new Date(x.createdAt) >= since).reduce((n, x) => n + (x.price || 0), 0);
-  const todayPppoe = sales.filter((x) => +new Date(x.createdAt) >= since).reduce((n, x) => n + (x.amount || 0), 0);
-  for (const r of routers) if (isOnline(r)) await usage.watch(r); // readings arrive often while the overview is open
+  const counters = await Counter.find({ router: { $in: routers.map((r) => r._id) } }).select('samples').lean();
+  const todayHotspot = paidToday.reduce((n, x) => n + (x.price || 0), 0);
+  const todayPppoe = salesToday.reduce((n, x) => n + (x.amount || 0), 0);
+  // readings arrive often while the overview is open, but only when someone is online to measure
+  if (active > 0 || routers.some((r) => (r.pppOnline || []).length)) await Promise.all(routers.filter(isOnline).map((r) => usage.watch(r)));
   // all live speeds added together, in 5 second steps over the last 5 minutes
   const STEP = 5000; const cutoff = Date.now() - 300000; const buckets = new Map();
   for (const c of counters) {
@@ -104,9 +119,9 @@ router.get('/overview', async (req, res) => {
     traffic,
     stats: {
       clients, routers: routers.length, online: routers.filter(isOnline).length, packages, active, total, vouchers,
-      customers: new Set(devices.map((d) => d.mac).map(clientIds(devices))).size,
+      customers,
     },
-    chart, recent: onePerClient(recent).slice(0, 6),
+    recent: onePerClient(recent).slice(0, 6),
   });
 });
 
@@ -583,6 +598,14 @@ const niceDay = (key) => `${Number(key.slice(8, 10))} ${SHORT[Number(key.slice(5
 const niceMonth = (key) => `${SHORT[Number(key.slice(5, 7)) - 1]} ${key.slice(2, 4)}`;
 
 router.get('/analytics', async (req, res) => {
+  // the same answer is shared for 15 seconds, so switching filters back and forth is instant
+  const out = await memo(`analytics:${req.isp._id}:${req.originalUrl}`, 15000, () => analytics(req));
+  if (out.error) return res.status(out.status || 400).json({ error: out.error });
+  res.json(out.body);
+});
+
+async function analytics(req) {
+  const res = { status(n) { this.code = n; return this; }, json(b) { return this.code >= 400 ? { error: b.error, status: this.code } : { body: b }; } };
   const now = Date.now();
   const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
   const preset = { today: 1, '7d': 7, '30d': 30, '90d': 90, year: 365 }[req.query.range];
@@ -696,7 +719,7 @@ router.get('/analytics', async (req, res) => {
     up: rows.filter((u) => String(u.router) === String(r._id)).reduce((n, u) => n + u.up, 0), lastSeen: r.lastSeen,
   }));
 
-  res.json({
+  return res.json({
     range, from: usage.localDay(+from), to: usage.localDay(+to), bucket, kind, router: only?.id || '', routers: routers.map((r) => ({ id: r.id, name: r.name })),
     totals: {
       revenue: sum(pays), hotspot: sum(pays.filter((x) => x.kind === 'hotspot')), pppoe: sum(pays.filter((x) => x.kind === 'pppoe')),
@@ -706,7 +729,7 @@ router.get('/analytics', async (req, res) => {
     trend: [...trend.values()], topPackages, topCustomers, fresh: [...fresh.values()], lifecycle: life, renewal, topDownloaders, health,
     monthName: SHORT[startOfToday.getMonth()],
   });
-});
+}
 
 /* What this ISP pays NUTTERX */
 router.get('/subscription', async (req, res) => res.json(await statement(req.isp)));

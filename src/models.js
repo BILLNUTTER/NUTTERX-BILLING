@@ -63,7 +63,9 @@ const Router = model('Router', new Schema({
   configuredAt: Date,
   // last report from the router itself
   interfaces: { type: [{ _id: false, name: String, type: { type: String }, bridge: String, running: Boolean, wan: Boolean }], default: [] },
-  info: { version: String, board: String, uptime: String, cpu: String, bootAt: Date },
+  info: { version: String, board: String, uptime: String, cpu: String, bootAt: Date, cpuRecent: { type: [Number], default: [] } },
+  pollEvery: Number,                              // seconds between polls the router was last told to use
+  busyUntil: Date,                                // stay on fast polling until then
   pppOnline: { type: [String], default: [] },
   lanIps: { type: [String], default: [] },
   allowSharing: { type: Boolean, default: true }, // may hotspot users share to other devices

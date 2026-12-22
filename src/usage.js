@@ -69,9 +69,10 @@ async function record(nas, body) {
 }
 
 // Ask often while someone watches, otherwise once a minute
-const due = (nas) => isWatched(nas) || Date.now() - (nas.usageAt || 0) > 60000;
+// Ask every 10 seconds while someone watches, otherwise once a minute (each ask costs the router a web request)
+const due = (nas) => Date.now() - (nas.usageAt || 0) > (isWatched(nas) ? 9000 : 60000);
 
-module.exports = { record, watch, live, due, localDay };
+module.exports = { record, watch, live, due, localDay, isWatched };
 
 // Remember when each PPPoE login came online, so the dashboard can show a running uptime
 async function markOnline(nas, names) {

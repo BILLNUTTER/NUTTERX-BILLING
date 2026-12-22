@@ -1,8 +1,8 @@
 const crypto = require('crypto');
 const { Session, Command, Voucher, Client, Account } = require('./models');
 
-const { pollSeconds } = require('./config');
-const ONLINE_MS = Math.max(30, pollSeconds * 4) * 1000;
+const { pollSeconds, idlePollSeconds } = require('./config');
+const ONLINE_MS = Math.max(30, idlePollSeconds * 3, pollSeconds * 4) * 1000;
 const isOnline = (router) => !!router.lastSeen && Date.now() - router.lastSeen.getTime() < ONLINE_MS;
 const OPEN = ['pending', 'active'];
 

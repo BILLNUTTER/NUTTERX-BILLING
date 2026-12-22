@@ -37,6 +37,8 @@ module.exports = {
   testMinutes: Number(process.env.DEFAULT_TEST_MINUTES) || 5,
   // how often a linked router asks for work; higher means fewer requests but slower connects
   pollSeconds: Math.min(60, Math.max(3, Math.round(Number(process.env.POLL_SECONDS)) || 5)),
+  // when nothing is happening the router asks less often, which spares its CPU and the connection
+  idlePollSeconds: Math.min(60, Math.max(3, Math.round(Number(process.env.IDLE_POLL_SECONDS)) || 10)),
   // your own domain with a wildcard record gives every ISP a subdomain
   baseDomain: /^[a-z0-9.-]+\.[a-z]{2,}$/.test(process.env.BASE_DOMAIN || '') ? process.env.BASE_DOMAIN : '',
 };

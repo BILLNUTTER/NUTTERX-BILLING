@@ -1,5 +1,9 @@
 // What changed in each version, newest first. "all" is shown to everyone.
 const RELEASES = [
+  { version: '0.16.1', title: 'Lighter on MikroTik CPU',
+    all: [],
+    isp: ['Routers ask for work every 10 seconds when idle and every 5 seconds only while there is work or someone is watching','Usage and port reports are requested less often, and the CPU figure shows the steady load instead of a brief spike'],
+    admin: [] },
   { version: '0.16', title: 'Overview: revenue, clients and live traffic',
     all: [],
     isp: ['Overview shows revenue collected today (hotspot and PPPoE), the share of your clients online and routers online, each opening its page','Live traffic of all your MikroTik routers combined, refreshed while the overview is open'],

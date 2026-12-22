@@ -227,7 +227,7 @@ async function go() {
 // Fetch the main lists together in the background, so the first visit is instant too
 function warm() {
   const paths = role === 'staff' ? ['/overview', '/isps', '/plans', '/routers', '/sessions']
-    : ['/overview', '/sessions', '/routers', '/packages', '/clients', '/vouchers', '/customers'];
+    : [`/overview?since=${new Date().setHours(0, 0, 0, 0)}`, '/analytics?range=30d&kind=all&bucket=auto&router=', '/sessions', '/routers', '/packages', '/clients', '/vouchers', '/customers'];
   for (const path of paths) if (!answers.has(path)) call(path).catch(() => {});
 }
 
@@ -307,9 +307,13 @@ async function start() {
   warm();
   await first;
   clearInterval(timer);
+  // pages refresh at their own pace: the overview is faster because it holds the live traffic graph
+  let last = Date.now();
   timer = setInterval(() => {
-    if (current?.live && !editing() && !$('.overlay') && !document.hidden) draw(true);
-  }, 8000);
+    if (!current?.live || editing() || $('.overlay') || document.hidden || Date.now() - last < (current.every || 8000) - 200) return;
+    last = Date.now();
+    draw(true);
+  }, 1000);
 }
 
 token ? start() : showLogin();

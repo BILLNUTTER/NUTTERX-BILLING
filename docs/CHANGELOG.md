@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.2
+- Overview: slimmer queries (no unused weekly chart, only today's payments, 40 recent rows, customer count cached 1 min, routers watched in parallel); refreshes every 4 s
+- Analytics: identical requests share one result for 15 s; opened ahead of time with the other pages
+
+## 0.16.1
+- Router polling adapts: 10 s when idle (IDLE_POLL_SECONDS), 5 s (POLL_SECONDS) while commands are pending or a live graph is open
+- Usage reads every 10 s when watched (was every poll); port reports every 60 s idle (was 30 s)
+- Overview only keeps routers in fast mode while someone is online
+- CPU shown is the median of the last 5 readings, since the reading is taken while the router runs our own report
+
 ## 0.16
 - Overview: three cards (revenue today, clients online %, routers online), each linking to its page
 - Time-of-day greeting; Kenyan holidays, Easter, Valentine and the festive season add a wish and decorations (snow, Santa hat on the business name, lights, confetti)

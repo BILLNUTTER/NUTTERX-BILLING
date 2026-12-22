@@ -5,7 +5,7 @@ const { Isp, Package, Router, Session, Client, Command } = require('../models');
 const { sweep } = require('../sessions');
 const mikrotik = require('../mikrotik');
 const usage = require('../usage');
-const { hub } = require('../config');
+const { hub, pollSeconds, idlePollSeconds } = require('../config');
 
 router.param('token', async (req, res, next, token) => {
   req.nas = await Router.findOne({ token });
@@ -14,7 +14,11 @@ router.param('token', async (req, res, next, token) => {
   next();
 });
 
-router.get('/setup/:token', (req, res) => res.type('text').send(mikrotik.setupScript(req.nas)));
+router.get('/setup/:token', async (req, res) => {
+  req.nas.pollEvery = undefined; // linking sets the fast interval again
+  await req.nas.save();
+  res.type('text').send(mikrotik.setupScript(req.nas));
+});
 router.get('/login-page/:token', (req, res) => res.type('html').send(mikrotik.loginPage(req.nas)));
 
 router.get('/poll/:token', async (req, res) => {
@@ -61,8 +65,17 @@ router.get('/poll/:token', async (req, res) => {
   }
 
   const add = (part) => { if (script.length + part.length <= 3900) script += part; };
+  const watched = usage.isWatched(nas);
   if (usage.due(nas)) add(mikrotik.usageScript(nas));
-  if (!nas.reportedAt || Date.now() - nas.reportedAt > 30000) add(mikrotik.reportScript(nas));
+  if (!nas.reportedAt || Date.now() - nas.reportedAt > (watched || pending.length ? 30000 : 60000)) add(mikrotik.reportScript(nas));
+  // a quiet router asks less often; it speeds up again while there is work or someone is watching
+  if (watched || pending.length) nas.busyUntil = new Date(Date.now() + 30000);
+  const want = nas.busyUntil && nas.busyUntil > Date.now() ? pollSeconds : Math.max(pollSeconds, idlePollSeconds);
+  if (want !== (nas.pollEvery || pollSeconds)) {
+    add(`/system scheduler set [find name="nutterx-poll"] interval=${want}s\n`);
+    nas.pollEvery = want;
+  }
+  await nas.save();
   res.type('text').send(script);
 });
 
@@ -82,7 +95,12 @@ router.post('/report/:token', express.text({ type: () => true, limit: '50kb' }),
     req.nas.interfaces = ports.map(([, name, type, bridge, running]) => ({ name, type, bridge, running: running === 'true', wan: wan.has(name) }));
   }
   const info = rows.find((r) => r[0] === 'I');
-  if (info) req.nas.info = { version: info[1], board: info[2], uptime: info[3], cpu: info[4], bootAt: new Date(Date.now() - usage.parseUptime(info[3]) * 1000) };
+  if (info) {
+    // the reading is taken while the router is busy answering this very report, so show the middle of the last five
+    const recent = [...(req.nas.info?.cpuRecent || []), Number(info[4]) || 0].slice(-5);
+    const middle = [...recent].sort((a, b) => a - b)[Math.floor(recent.length / 2)];
+    req.nas.info = { version: info[1], board: info[2], uptime: info[3], cpu: String(middle), bootAt: new Date(Date.now() - usage.parseUptime(info[3]) * 1000), cpuRecent: recent };
+  }
   const block = rows.find((r) => r[0] === 'S');
   if (block) { req.nas.noShareRaw = Number(block[1]) || 0; req.nas.noShareMangle = Number(block[2]) || 0; }
   // device names from the router's DHCP list: kept by address, newest information wins

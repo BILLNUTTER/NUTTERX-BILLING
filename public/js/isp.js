@@ -226,7 +226,7 @@ const ispViews = (call, me, reload, repaint) => {
 
   return {
     overview: {
-      group: 'Main', title: 'Overview', icon: 'home', live: true,
+      group: 'Main', title: 'Overview', icon: 'home', live: true, every: 4000,
       async render() {
         const midnight = new Date().setHours(0, 0, 0, 0);
         const { stats, recent, today, online, traffic } = await call(`/overview?since=${midnight}`);
