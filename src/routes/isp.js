@@ -610,7 +610,9 @@ router.get('/analytics', async (req, res) => {
 async function analytics(req) {
   const res = { status(n) { this.code = n; return this; }, json(b) { return this.code >= 400 ? { error: b.error, status: this.code } : { body: b }; } };
   const now = Date.now();
-  const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+  // the day starts when it starts for the person looking (the server may sit in another time zone)
+  const startOfToday = Number(req.query.since) > 0 ? new Date(Number(req.query.since)) : new Date();
+  if (!(Number(req.query.since) > 0)) startOfToday.setHours(0, 0, 0, 0);
   const preset = { today: 1, '7d': 7, '30d': 30, '90d': 90, year: 365 }[req.query.range];
   let from; let to = new Date(startOfToday.getTime() + DAY - 1);
   if (req.query.range === 'custom' && req.query.from && req.query.to) {
@@ -621,7 +623,7 @@ async function analytics(req) {
   } else from = new Date(startOfToday.getTime() - ((preset || 30) - 1) * DAY);
   const range = req.query.range === 'custom' ? 'custom' : preset ? req.query.range : '30d';
   const spanDays = Math.round((to - from) / DAY) + 1;
-  const bucket = ['day', 'week', 'month'].includes(req.query.bucket) ? req.query.bucket : spanDays > 120 ? 'month' : spanDays > 31 ? 'week' : 'day';
+  const bucket = req.query.bucket === 'hour' && range === 'today' ? 'hour' : ['day', 'week', 'month'].includes(req.query.bucket) ? req.query.bucket : range === 'today' ? 'hour' : spanDays > 120 ? 'month' : spanDays > 31 ? 'week' : 'day';
   const kind = ['hotspot', 'pppoe'].includes(req.query.kind) ? req.query.kind : 'all';
   const routers = await Router.find(mine(req));
   const only = routers.find((r) => r.id === req.query.router);
@@ -650,10 +652,12 @@ async function analytics(req) {
   const sum = (list) => list.reduce((n, x) => n + x.amount, 0);
 
   // payment trend
-  const keyOf = { day: usage.localDay, week: weekKey, month: monthKey }[bucket];
-  const niceOf = bucket === 'month' ? niceMonth : niceDay;
+  const HOUR = 3600000;
+  const keyOf = { day: usage.localDay, week: weekKey, month: monthKey, hour: (t) => Math.min(23, Math.max(0, Math.floor((t - +from) / HOUR))) }[bucket];
+  const niceOf = bucket === 'month' ? niceMonth : bucket === 'hour' ? (h) => `${String(h).padStart(2, '0')}:00` : niceDay;
   const trend = new Map();
-  for (let t = +from; t <= +to; t += DAY) { const k = keyOf(t); if (!trend.has(k)) trend.set(k, { key: k, label: niceOf(k), hotspot: 0, pppoe: 0 }); }
+  if (bucket === 'hour') for (let h = 0; h < 24; h += 1) trend.set(h, { key: h, label: niceOf(h), hotspot: 0, pppoe: 0 });
+  else for (let t = +from; t <= +to; t += DAY) { const k = keyOf(t); if (!trend.has(k)) trend.set(k, { key: k, label: niceOf(k), hotspot: 0, pppoe: 0 }); }
   for (const x of pays) { const b = trend.get(keyOf(x.at)); if (b) b[x.kind] += x.amount; }
 
   // best sellers this month, best customers in the range

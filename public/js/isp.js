@@ -90,7 +90,7 @@ const ispViews = (call, me, reload, repaint) => {
   const ui = new Map(); // per router: showing the script
   const uiOf = (id) => { if (!ui.has(id)) ui.set(id, { showScript: false }); return ui.get(id); };
   let days = 7;
-  let aRange = '30d'; let aKind = 'all'; let aBucket = 'auto'; let aFrom = ''; let aTo = '';
+  let aRange = 'today'; let aKind = 'all'; let aBucket = 'auto'; let aFrom = ''; let aTo = '';
   let routerData = [];
   let design = {};
   // send the choices to the preview frame
@@ -143,7 +143,7 @@ const ispViews = (call, me, reload, repaint) => {
       : `${r.configStatus === 'applying' ? `<p>${badge('applying', 'warn')} Sending your settings to the router. This takes up to a minute.</p>` : ''}
         ${r.configStatus === 'failed' ? `<p>${badge('setup failed', 'off')} Check <code>/log print</code> on the router, then open the router settings and save again.</p>` : ''}
         <div class="stats">${stat('Hotspot users online', r.users)}${stat('PPPoE clients', r.clients, `${r.pppOnline.length} online`)}
-          ${stat('CPU load', r.info?.cpu ? `${r.info.cpu}%` : '-')}${r.online ? statLive('Uptime', r.info?.bootAt) : stat('Uptime', '-')}</div>`;
+          ${stat('CPU load', r.online && r.info?.cpu ? `${r.info.cpu}%` : '-')}${r.online ? statLive('Uptime', r.info?.bootAt) : stat('Uptime', '-')}</div>`;
     return `<div class="card" data-router="${r.id}"><div class="head"><h2>${esc(r.name)} ${routerState(r)}</h2>
       <span><a class="btn ghost" href="#/routersettings/${r.id}">Change router settings</a></span></div>
       <p class="muted">${esc(r.info?.board || 'Model not known yet')}${r.info?.version ? ` · RouterOS ${esc(r.info.version)}` : ''} · Last seen: ${when(r.lastSeen)}</p>${body}
@@ -536,7 +536,7 @@ const ispViews = (call, me, reload, repaint) => {
     analytics: {
       group: 'Insights', title: 'Analytics', icon: 'chart',
       async render() {
-        const q = new URLSearchParams({ range: aRange, kind: aKind, bucket: aBucket, router: routerFilter });
+        const q = new URLSearchParams({ range: aRange, kind: aKind, bucket: aBucket, router: routerFilter, since: String(new Date().setHours(0, 0, 0, 0)) });
         if (aRange === 'custom' && aFrom && aTo) { q.set('from', aFrom); q.set('to', aTo); }
         const d = await call(`/analytics?${q}`);
         if (aRange === 'custom' && !aFrom) { aFrom = d.from; aTo = d.to; }
@@ -550,7 +550,7 @@ const ispViews = (call, me, reload, repaint) => {
         return `<div class="filters">
             ${pick('kind', aKind, [['all', 'Hotspot and PPPoE'], ['hotspot', 'Hotspot only'], ['pppoe', 'PPPoE only']])}
             ${pick('range', aRange, [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['90d', 'Last 90 days'], ['year', 'Last year'], ['custom', 'Custom dates']])}
-            ${pick('bucket', aBucket, [['auto', 'Trend: automatic'], ['day', 'Trend: by day'], ['week', 'Trend: by week'], ['month', 'Trend: by month']])}
+            ${pick('bucket', aBucket, [['auto', 'Trend: automatic'], ...(aRange === 'today' ? [['hour', 'Trend: by hour']] : []), ['day', 'Trend: by day'], ['week', 'Trend: by week'], ['month', 'Trend: by month']])}
             ${pick('router', routerFilter, [['', 'All routers'], ...d.routers.map((r) => [r.id, r.name])])}
             ${aRange === 'custom' ? `<input type="date" data-change="from" value="${esc(aFrom)}" aria-label="From"><input type="date" data-change="to" value="${esc(aTo)}" aria-label="To">` : ''}</div>
           <div class="stats">${stat('Total revenue', m(t.revenue), when2)}${stat('Data transferred', bytes(t.data), `${bytes(t.down)} down, ${bytes(t.up)} up`)}

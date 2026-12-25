@@ -1,4 +1,4 @@
-# NUTTERX BILLING SYSTEM (version 0.17.2)
+# NUTTERX BILLING SYSTEM (version 0.17.4)
 
 Hotspot billing for internet providers using MikroTik routers.
 Node.js + Express + MongoDB backend, plain JavaScript frontend (no build step).

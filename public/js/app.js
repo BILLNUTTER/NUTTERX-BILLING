@@ -193,7 +193,8 @@ function paint(html) {
   const search = $('#view .search')?.value || '';
   box.innerHTML = painted = html;
   fixLinks(box);
-  if (search && $('#view .search')) { $('#view .search').value = search; filter($('#view .search')); }
+  if (search && $('#view .search')) $('#view .search').value = search;
+  document.querySelectorAll('#view .search').forEach(filter);
 }
 
 // Redraw from data already on screen, for buttons that need no server
@@ -248,13 +249,15 @@ async function go() {
 // Fetch the main lists together in the background, so the first visit is instant too
 function warm() {
   const paths = role === 'staff' ? ['/overview', '/isps', '/plans', '/routers', '/sessions']
-    : [`/overview?since=${new Date().setHours(0, 0, 0, 0)}`, '/analytics?range=30d&kind=all&bucket=auto&router=', '/sessions', '/routers', '/packages', '/clients', '/vouchers', '/customers'];
+    : [`/overview?since=${new Date().setHours(0, 0, 0, 0)}`, `/analytics?range=today&kind=all&bucket=auto&router=&since=${new Date().setHours(0, 0, 0, 0)}`, '/sessions', '/routers', '/packages', '/clients', '/vouchers', '/customers'];
   for (const path of paths) if (!answers.has(path)) call(path).catch(() => {});
 }
 
 function filter(input) {
   const q = input.value.toLowerCase();
-  input.closest('.card').querySelectorAll('tbody tr').forEach((row) => { row.hidden = !row.textContent.toLowerCase().includes(q); });
+  const card = input.closest('.card');
+  const top = Number(card.querySelector('[data-top]')?.dataset.top) || 0; // lists such as Activity show only the newest rows until someone searches
+  card.querySelectorAll('tbody tr').forEach((row, i) => { row.hidden = q ? !row.textContent.toLowerCase().includes(q) : !!top && i >= top; });
 }
 
 // After a change: redraw, and refresh the ISP's own details if asked

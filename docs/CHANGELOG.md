@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.4
+- Router CPU is shown only while the router is online (router cards and Analytics)
+- Analytics opens on Today with an hourly trend; the day starts at the viewer's midnight; hourly option added for Today
+
+## 0.17.3
+- Activity: the latest 10 entries show first; searching looks through all loaded entries (last 100 for ISPs, 200 for admin)
+
 ## 0.17.2
 - What's new: ISPs see only technical changes that affect their customers' WiFi (hotspot, sign-in, portal, MikroTik); every dashboard and system improvement is for staff only
 

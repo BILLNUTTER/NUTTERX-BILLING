@@ -29,11 +29,12 @@ const chart = (days) => {
   const max = Math.max(1, ...days.map((d) => d.count));
   return `<div class="bars">${days.map((d) => `<div><span>${d.count}</span><i style="height:${(d.count / max) * 75}%"></i>${esc(d.label)}</div>`).join('')}</div>`;
 };
-const logTable = (logs, showIsp) => table(
+// the latest 10 show first; typing in the search box looks through all that were loaded
+const logTable = (logs, showIsp) => `<div data-top="10">${logs.length > 10 ? '<p class="muted">Showing the latest 10. Search to find older activity.</p>' : ''}${table(
   ['When', ...(showIsp ? ['ISP'] : []), 'Who', 'What happened'],
   logs.map((l) => [when(l.createdAt), ...(showIsp ? [esc(l.ispName)] : []), esc(l.actor), esc(l.action)]),
   'Nothing has happened yet.',
-);
+)}</div>`;
 
 function toast(message, bad = false) {
   document.querySelectorAll('.toast').forEach((t) => t.remove());
