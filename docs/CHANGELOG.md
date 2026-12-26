@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.18.2
+- WhatsApp: only one connection can be started at a time (two with the same login make WhatsApp end both with "conflict"); a conflict no longer erases the saved login or retries in a loop, and says another copy is using it; sending no longer fails when the connection is down
+
+## 0.18.1
+- WhatsApp: a new login is saved before the connection restarts (WhatsApp closes it right after linking), so linking no longer starts over with a new QR or pairing code; the real disconnect reason is shown; newer WhatsApp web version is used
+- Choose-password link now opens /register?token=... (never cached); /welcome still works
+
+## 0.18
+- Public /register page: company, email, phone; 6-digit email code (nodemailer, SMTP_* in .env); then waits for approval
+- Admin: Sign-ups (approve/reject, WhatsApp click-to-chat fallback) and WhatsApp (Baileys, QR or pairing code, login kept in MongoDB)
+- Approval creates the ISP, emails the sign-in link and a one-time link to choose a password (7 days), WhatsApps the ISP
+- WhatsApp needs a host that stays running; switched off on Vercel (VERCEL env) or with WHATSAPP=off
+
 ## 0.17.4
 - Router CPU is shown only while the router is online (router cards and Analytics)
 - Analytics opens on Today with an hourly trend; the day starts at the viewer's midnight; hourly option added for Today

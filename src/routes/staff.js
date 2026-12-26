@@ -4,12 +4,15 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const os = require('os');
 const config = require('../config');
-const { Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage } = require('../models');
+const { Signup, Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage } = require('../models');
 const { sign, requireRole, safeEqual, loginLimit } = require('../auth');
 const { isOnline, hotspotOnline, disconnect, OPEN } = require('../sessions');
 const { statement } = require('../billing');
 const { log, seedIsp, weekChart, onePerClient, clientIds } = require('../lib');
 const { ispLink, NEW_NAME, RESERVED } = require('../links');
+const signups = require('../signups');
+const whatsapp = require('../whatsapp');
+const mailer = require('../mail');
 
 router.post('/login', loginLimit, (req, res) => {
   const { key, username, password } = req.body;
@@ -46,7 +49,7 @@ router.get('/overview', async (req, res) => {
       isps: isps.length, activeIsps: isps.filter((i) => i.active).length,
       routers: routers.length, online: routers.filter(isOnline).length, activeUsers, sessions, packages,
     },
-    chart, logs: withIsp(logs, isps),
+    chart, logs: withIsp(logs, isps), pendingSignups: await Signup.countDocuments({ status: 'pending' }),
   });
 });
 
@@ -258,6 +261,45 @@ router.post('/customers/delete', async (req, res) => {
   await Usage.deleteMany({ isp: isp._id, username: { $in: macs.map((m) => `nx-${m.replace(/:/g, '').toLowerCase()}`) } });
   log(isp._id, 'admin', `Deleted customer ${macs[0]}`);
   res.json({ ok: true });
+});
+
+// People who asked for an account
+router.get('/signups', async (req, res) => {
+  const list = await Signup.find({ status: { $ne: 'unverified' } }).sort('-createdAt').limit(100).lean();
+  const link = (s) => whatsapp.chatLink(s.phone, s.status === 'approved' ? `Hello ${s.company}, your NUTTERX BILLING account is approved. We emailed your sign-in link to ${s.email}.` : `Hello ${s.company}, this is NUTTERX BILLING about your account request.`);
+  res.json({
+    pending: list.filter((s) => s.status === 'pending').length, mailReady: mailer.configured(), whatsapp: whatsapp.status().status === 'open',
+    signups: list.map((s) => ({ id: String(s._id), company: s.company, name: s.name, email: s.email, phone: s.phone, status: s.status, createdAt: s.createdAt, decidedAt: s.decidedAt, reason: s.reason, notified: s.notified || {}, chat: link(s) })),
+  });
+});
+router.post('/signups/:id/approve', async (req, res) => {
+  const signup = await Signup.findById(req.params.id);
+  if (!signup || signup.status !== 'pending') return res.status(404).json({ error: 'This request is not waiting for approval' });
+  const out = await signups.approve(signup, req.body.plan);
+  res.json({ ok: true, username: out.username, emailed: out.emailed, whatsapp: out.whatsapp });
+});
+router.post('/signups/:id/reject', async (req, res) => {
+  const signup = await Signup.findById(req.params.id);
+  if (!signup || signup.status !== 'pending') return res.status(404).json({ error: 'This request is not waiting for approval' });
+  res.json({ ok: true, ...(await signups.reject(signup, req.body.reason)) });
+});
+router.delete('/signups/:id', async (req, res) => { await Signup.deleteOne({ _id: req.params.id, status: { $in: ['rejected', 'approved'] } }); res.json({ ok: true }); });
+
+// The WhatsApp number that messages new ISPs
+router.get('/whatsapp', (req, res) => res.json(whatsapp.status()));
+router.post('/whatsapp/connect', async (req, res) => {
+  const mode = req.body.mode === 'code' ? 'code' : 'qr';
+  if (mode === 'code' && !whatsapp.valid(whatsapp.digits(req.body.phone))) return res.status(400).json({ error: 'Enter the WhatsApp number you are linking, for example 0712 345 678' });
+  if (whatsapp.status().status === 'open') return res.status(409).json({ error: 'A number is already linked. Disconnect it first.' });
+  await whatsapp.stop().catch(() => {});
+  await whatsapp.start({ mode, phone: req.body.phone });
+  res.json(whatsapp.status());
+});
+router.post('/whatsapp/disconnect', async (req, res) => { await whatsapp.stop(); res.json(whatsapp.status()); });
+router.post('/whatsapp/test', async (req, res) => {
+  if (!whatsapp.valid(whatsapp.digits(req.body.phone))) return res.status(400).json({ error: 'Enter a phone number' });
+  const sent = await whatsapp.send(req.body.phone, 'Test message from NUTTERX BILLING. WhatsApp is linked.');
+  res.json({ ok: sent, error: sent ? undefined : 'The message was not sent. Check that WhatsApp is linked and the number is on WhatsApp.' });
 });
 
 router.get('/logs', async (req, res) => {

@@ -1,5 +1,9 @@
 // What changed in each version, newest first. "all" is shown to everyone.
 const RELEASES = [
+  { version: '0.18', title: 'ISP sign-up and approval',
+    all: [],
+    isp: [],
+    admin: ['New ISPs register at /register with email, phone and company name, confirm a code sent by email, then wait for approval', 'Sign-ups page: approve or reject; approval emails the sign-in link and a link to choose a password, and sends a WhatsApp message', 'WhatsApp page: link a number by QR code or pairing code (Baileys); needs a host that stays running, not Vercel', 'New .env settings: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM'] },
   { version: '0.17', title: 'Online status follows the router',
     all: [],
     isp: [],

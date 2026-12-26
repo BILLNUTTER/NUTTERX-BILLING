@@ -34,6 +34,18 @@ module.exports = {
     port: Number(process.env.HUB_WG_PORT) || 51820,
     portBase: Number(process.env.HUB_PORT_BASE) || 20000,
   },
+  // Outgoing email for sign-up codes and approvals (any SMTP account, e.g. Gmail app password, Brevo, Zoho)
+  mail: {
+    host: process.env.SMTP_HOST || '',
+    port: Number(process.env.SMTP_PORT) || 587,
+    secure: /^(1|true|yes)$/i.test(process.env.SMTP_SECURE || '') || Number(process.env.SMTP_PORT) === 465,
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
+    from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
+    test: process.env.SMTP_TEST === '1', // keeps messages in memory instead of sending them
+  },
+  // Baileys keeps one long-lived connection to WhatsApp, so it needs a host that stays running (not Vercel)
+  whatsapp: { enabled: !process.env.VERCEL && process.env.WHATSAPP !== 'off', fake: process.env.WHATSAPP_FAKE === '1' },
   testMinutes: Number(process.env.DEFAULT_TEST_MINUTES) || 5,
   // how often a linked router asks for work; higher means fewer requests but slower connects
   pollSeconds: Math.min(60, Math.max(3, Math.round(Number(process.env.POLL_SECONDS)) || 5)),

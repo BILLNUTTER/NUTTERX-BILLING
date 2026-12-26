@@ -24,6 +24,7 @@ let ready;
 const connect = () => (ready ||= mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 8000 })
   .then(() => { // upgrades of old records run alongside, so the first visitor is not kept waiting
     seedAll(config.testMinutes).then(migrateRouters).catch((e) => console.error(e.message));
+    require('./whatsapp').resume().catch((e) => console.error(`WhatsApp: ${e.message}`));
   })
   .catch((err) => { ready = undefined; throw err; }));
 
@@ -36,6 +37,7 @@ app.use('/api/isp', require('./routes/isp'));
 app.use('/api/portal', require('./routes/portal'));
 app.use('/api/router', require('./routes/router'));
 app.use('/api/hub', require('./routes/hub'));
+app.use('/api/signup', require('./routes/signup'));
 app.get('/api/public', (req, res) => res.json(config.contact));
 app.get('/api/public/isp/:slug', async (req, res) => {
   const slug = String(req.params.slug).toLowerCase();
@@ -68,10 +70,11 @@ app.get('/portal.html', async (req, res) => {
 /* Pages. They are read once; reading them this way also makes hosts such as Vercel include them. */
 const pub = path.join(__dirname, '..', 'public');
 // Scripts and styles are cached for a year, so their address changes whenever their content does
-const stamp = require('crypto').createHash('md5').update(['css/style.css', 'css/home.css', 'css/portal.css', 'js/common.js', 'js/ui.js', 'js/isp.js', 'js/staff.js', 'js/app.js', 'js/themes.js', 'js/releases.js', 'js/season.js', 'js/home.js']
+const stamp = require('crypto').createHash('md5').update(['css/style.css', 'css/home.css', 'css/portal.css', 'js/common.js', 'js/ui.js', 'js/isp.js', 'js/staff.js', 'js/app.js', 'js/themes.js', 'js/releases.js', 'js/season.js', 'js/home.js', 'js/register.js']
   .map((f) => fs.readFileSync(path.join(__dirname, '..', 'public', ...f.split('/')), 'utf8')).join('')).digest('hex').slice(0, 8);
 const versioned = (html) => html.replace(/\?v=[0-9.]+/g, `?v=${stamp}`);
 const home = versioned(fs.readFileSync(path.join(__dirname, '..', 'public', 'home.html'), 'utf8'));
+const register = versioned(fs.readFileSync(path.join(__dirname, '..', 'public', 'register.html'), 'utf8'));
 const dashboard = versioned(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.html'), 'utf8'));
 // pages hold nothing private, so the host may keep them ready near visitors until the next deployment
 const EDGE = 'public, max-age=0, s-maxage=86400, stale-while-revalidate=86400';
@@ -84,6 +87,8 @@ app.get('/', (req, res) => {
   res.set('Cache-Control', EDGE).type('html').send(home);
 });
 app.get('/isp', (req, res) => sendDashboard(res));
+// these pages carry one-time links, so nothing keeps a copy of them
+app.get(['/register', '/register/welcome', '/welcome'], (req, res) => res.set('Cache-Control', 'no-store').type('html').send(register));
 // files whose address carries a version never change, so browsers may keep them
 app.use(express.static(pub, { index: false, setHeaders: (res) => { if (res.req.query.v) res.set('Cache-Control', 'public, max-age=31536000, immutable'); } }));
 // pages inside the dashboard: /<username>/portal, /isp/clients, or /portal on an ISP's own subdomain

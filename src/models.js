@@ -203,4 +203,22 @@ const Counter = model('Counter', indexed(new Schema({
   samples: { type: [{ _id: false, t: Number, down: Number, up: Number }], default: [] },
 }, opts), { router: 1, username: 1 }));
 
-module.exports = { Sale, Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage, Counter };
+// People who asked for an account. They verify their email, then wait for staff to approve.
+const Signup = model('Signup', new Schema({
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  phone: { type: String, required: true },
+  company: { type: String, required: true, trim: true },
+  name: { type: String, default: '' },
+  status: { type: String, enum: ['unverified', 'pending', 'approved', 'rejected'], default: 'unverified' },
+  codeHash: String, codeExpires: Date, codeSentAt: Date, attempts: { type: Number, default: 0 },
+  setupHash: String, setupExpires: Date,        // lets an approved person choose a password
+  isp: { type: Schema.Types.ObjectId, ref: 'Isp' },
+  reason: { type: String, default: '' },
+  notified: { email: Boolean, whatsapp: Boolean },
+  decidedAt: Date,
+}, opts));
+
+// WhatsApp login (Baileys keeps it here so a restart does not need a new QR code)
+const WaAuth = model('WaAuth', new Schema({ _id: String, data: String }, { versionKey: false }));
+
+module.exports = { Signup, WaAuth, Sale, Account, Isp, Package, Voucher, Router, Session, Client, Command, Log, Plan, Payment, Usage, Counter };

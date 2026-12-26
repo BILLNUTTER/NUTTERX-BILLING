@@ -7,6 +7,7 @@ const PATHS = {
   menu: 'M4 7h16M4 12h16M4 17h16', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', help: 'M12 22a10 10 0 100-20 10 10 0 000 20zM9 9a3 3 0 116 0c0 2-3 2-3 4M12 17h.01',
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', card: 'M3 5h18v14H3zM3 10h18M7 15h4',
   building: 'M4 21V3h11v18M15 9h5v12M2 21h20M8 7h3M8 11h3M8 15h3',
+  chat: 'M21 12a8 8 0 01-11.6 7.1L4 20l1-4.7A8 8 0 1121 12z',
   star: 'M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.2L12 17.1 6.4 20.2l1.2-6.2L3 9.6l6.3-.8z',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
