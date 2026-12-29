@@ -75,9 +75,7 @@ const ispViews = (call, me, reload, repaint) => {
   let clientTab = 'hotspot';
   const sessionRows = (sessions) => sessions.map((s) => [
     userLink('hotspot', s._id, s.person || s.mac), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status === 'active' && s.online === false ? 'offline' : s.status), when(s.expiresAt),
-    actionButton('Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' })
-      + actionButton(s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked })
-      + actionButton('Delete', 'removeUser', { mac: s.mac }, true),
+    actionMenu([['Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' }], [s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked }], ['Delete', 'removeUser', { mac: s.mac }, true]]),
   ]);
   const sessionHead = ['Client', 'IP', 'Package', 'Router', 'Status', 'Ends', ''];
   const kick = async ({ id }) => { await call(`/sessions/${id}/disconnect`, { method: 'POST' }); toast('Disconnected'); await reload(); };
@@ -265,11 +263,9 @@ const ispViews = (call, me, reload, repaint) => {
         const homes = pppoe.clients.filter((c) => c.online && !c.suspended);
         const rows = [
           ...online.map((s) => [userLink('hotspot', s._id, s.person || s.mac), badge('Hotspot'), esc(s.ip), esc(s.packageName || '-'), esc(s.routerName), statusBadge(s.status), s.status === 'active' && s.online ? uptime(s.startedAt) : '-', when(s.expiresAt),
-            actionButton('Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' })
-              + actionButton(s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked })
-              + actionButton('Delete', 'removeUser', { mac: s.mac }, true)]),
+            actionMenu([['Edit', 'edit', { id: s._id, ends: s.expiresAt || '', pkg: s.package || '' }], [s.blocked ? 'Resume' : 'Suspend', 'suspend', { mac: s.mac, on: !s.blocked }], ['Delete', 'removeUser', { mac: s.mac }, true]])]),
           ...homes.map((c) => [userLink('pppoe', c._id, c.name), badge('PPPoE', 'on'), esc(c.username), esc(c.packageName), esc(c.routerName), badge('online', 'on'), uptime(c.onlineSince), when(c.expiresAt),
-            actionButton('Suspend', 'suspend', { id: c._id, value: true }) + actionButton('Delete', 'removeClient', { id: c._id }, true)]),
+            actionMenu([['Suspend', 'suspend', { id: c._id, value: true }], ['Delete', 'removeClient', { id: c._id }, true]])]),
         ];
         const history = sessions.filter((s) => !online.includes(s));
         return `<div class="stats">${stat('Online now', rows.length)}${stat('Hotspot', online.length, 'WiFi devices')}${stat('PPPoE', homes.length, 'home clients')}</div>`
@@ -294,9 +290,7 @@ const ispViews = (call, me, reload, repaint) => {
           return tabs + panel('Hotspot clients (WiFi)', table(['Client', 'IP', 'Visits', 'Last package', 'Last seen', 'Status', ''], hotspotClients.map((c) => [
             `${c.id ? userLink('hotspot', c.id, c.person || c.mac) : esc(c.person || c.mac)}${c.macs.length > 1 ? ` <span class="muted">+${c.macs.length - 1}</span>` : ''}`, esc(c.ip || '-'), c.visits, esc(c.lastPackage || '-'), when(c.lastSeen),
             c.blocked ? badge('blocked', 'off') : c.online ? badge('online', 'on') : badge('offline'),
-            (c.id ? actionButton('Edit', 'editHotspot', { id: c.id, ends: c.ends || '', pkg: c.pkg || '' }) : '')
-              + (c.blocked ? actionButton('Resume', 'unblock', { mac: c.macs.join(',') }) : actionButton('Suspend', 'block', { mac: c.macs.join(',') }, true))
-              + (c.visits ? actionButton('Delete', 'removeUser', { mac: c.macs.join(',') }, true) : ''),
+            actionMenu([c.id && ['Edit', 'editHotspot', { id: c.id, ends: c.ends || '', pkg: c.pkg || '' }], c.blocked ? ['Resume', 'unblock', { mac: c.macs.join(',') }] : ['Suspend', 'block', { mac: c.macs.join(',') }], c.visits && ['Delete', 'removeUser', { mac: c.macs.join(',') }, true]]),
           ]), 'No hotspot clients yet. They appear here when a device connects to your WiFi.'), `<span>${searchBox}</span><button class="ghost" data-do="blockMac">Block a device</button>`);
         }
         const state = (c) => (c.suspended ? badge('suspended', 'off') : c.expired ? badge('expired', 'off') : badge('active', 'on'));
@@ -304,9 +298,7 @@ const ispViews = (call, me, reload, repaint) => {
         return tabs + panel('Home clients (PPPoE)', table(['Client', 'Username', 'Package', 'Router', 'Account', 'Connection', 'Expires', ''], clientData.clients.map((c) => [
           `<b>${userLink('pppoe', c._id, c.name)}</b><br><span class="muted">${esc([c.phone, c.location].filter(Boolean).join(' · '))}</span>`,
           esc(c.username), esc(c.packageName), esc(c.routerName), state(c), link(c), when(c.expiresAt),
-          actionButton('Edit', 'edit', { id: c._id })
-            + actionButton(c.suspended ? 'Resume' : 'Suspend', 'suspend', { id: c._id, value: !c.suspended })
-            + actionButton('Delete', 'removeClient', { id: c._id }, true),
+          actionMenu([['Edit', 'edit', { id: c._id }], [c.suspended ? 'Resume' : 'Suspend', 'suspend', { id: c._id, value: !c.suspended }], ['Delete', 'removeClient', { id: c._id }, true]]),
         ]), 'No home clients yet.'), `<span>${searchBox}</span><button data-do="add">New PPPoE client</button>`)
           + '<div class="card muted">The client\'s home router dials PPPoE with this username and password, through a port you ticked for PPPoE.</div>';
       },
@@ -486,7 +478,7 @@ const ispViews = (call, me, reload, repaint) => {
         const tabs = `<div class="tabs" role="tablist">${[['hotspot', 'Hotspot'], ['pppoe', 'PPPoE']].map(([v, label]) =>
           `<button role="tab" aria-selected="${tab === v}" data-do="tab" data-type="${v}">${label} (${packages.filter((p) => (p.type || 'hotspot') === v).length})</button>`).join('')}</div>`;
         return tabs + panel(tab === 'pppoe' ? 'PPPoE packages (home)' : 'Hotspot packages (WiFi)', table([...packageHead(tab), ''],
-          list.map((p) => [...packageCells(p, cur()), actionButton('Edit', 'edit', { id: p._id }) + actionButton('Delete', 'remove', { id: p._id }, true)]),
+          list.map((p) => [...packageCells(p, cur()), actionMenu([['Edit', 'edit', { id: p._id }], ['Delete', 'remove', { id: p._id }, true]])]),
           'No packages here yet.'), `<button data-do="add">New ${tab === 'pppoe' ? 'PPPoE' : 'hotspot'} package</button>`);
       },
       actions: {
@@ -504,8 +496,9 @@ const ispViews = (call, me, reload, repaint) => {
         const unused = data.vouchers.filter((v) => v.status === 'unused');
         const used = data.vouchers.filter((v) => v.status === 'used');
         return panel(`Unused codes (${unused.length})`, unused.length
-          ? `<div class="tickets">${unused.map((v) => `<div class="ticket"><span class="muted">${esc(me().name)}</span><b>${esc(v.code)}</b><span class="muted">${esc(v.packageName)}</span>
-              <div class="no-print">${actionButton('Delete', 'remove', { id: v._id }, true)}</div></div>`).join('')}</div>`
+          ? table(['Code', 'Package', 'Created', ''], unused.map((v) => [
+            `<button class="copyicon" type="button" title="Copy code" aria-label="Copy code" data-do="copy" data-text="${esc(v.code)}">${icon('copy')}</button> <b class="vcode">${esc(v.code)}</b>`,
+            esc(v.packageName), when(v.createdAt), `<span class="no-print">${actionButton('Delete', 'remove', { id: v._id }, true)}</span>`]), '')
           : '<div class="empty">No unused vouchers.</div>',
         '<span class="no-print"><button class="ghost" data-do="print">Print</button> <button data-do="add">Generate vouchers</button></span>')
           + `<div class="no-print">${panel('Used codes', table(['Code', 'Package', 'Device', 'Used', 'Status', ''],
@@ -516,8 +509,9 @@ const ispViews = (call, me, reload, repaint) => {
       actions: {
         add: () => (voucherPackages.length ? modal('Generate vouchers', [
           { name: 'package', label: 'Package', options: voucherPackages.map((p) => [p.id, p.name]), wide: true },
-          { name: 'count', label: 'How many (1-200)', type: 'number', value: 10, min: 1, max: 200, wide: true },
+          { name: 'count', label: 'How many (1-200)', type: 'number', value: 4, min: 1, max: 200, wide: true },
         ], 'Generate', async (body) => { await call('/vouchers', { method: 'POST', body: { ...body, count: Number(body.count) } }); reload(); }) : toast('Create a package first', true)),
+        copy: copyLink,
         print: () => window.print(),
         async remove({ id }) { await call(`/vouchers/${id}`, { method: 'DELETE' }); reload(); },
         async removeUsed({ id }) {

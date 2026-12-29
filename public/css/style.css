@@ -379,3 +379,21 @@ a.statlink strong{font-size:30px}
 .wa-qr{display:block;margin:14px 0;border-radius:14px;border:1px solid var(--line);padding:8px;background:#fff}
 .wa-code{font-size:34px;font-weight:800;letter-spacing:6px;padding:14px 18px;margin:12px 0;background:#e6f7f0;color:var(--accent-dark);border-radius:14px;display:inline-block}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+
+/* actions dropdown */
+.amenu{display:inline-block}
+.atrig{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.atrig .caret{font-size:11px;opacity:.7;transition:transform .15s}
+.atrig[aria-expanded="true"] .caret{transform:rotate(180deg)}
+.apop{position:fixed;z-index:60;min-width:168px;padding:6px;background:var(--card,#fff);border:1px solid var(--line,#e3e6ec);border-radius:12px;box-shadow:0 12px 32px rgba(15,23,42,.18);display:flex;flex-direction:column;gap:2px;animation:apop .12s ease-out}
+.apop[hidden]{display:none}
+.apop button{all:unset;text-align:left;box-sizing:border-box;display:block;width:100%;padding:9px 12px;border-radius:8px;font-size:14px;cursor:pointer;color:inherit;white-space:nowrap}
+.apop button:hover,.apop button:focus-visible{background:rgba(100,116,139,.14)}
+.apop button.danger{color:#dc2626;border-top:0}
+.apop button.danger:hover{background:rgba(220,38,38,.1)}
+.apop button.danger:not(:first-child){margin-top:5px;position:relative}.apop button.danger:not(:first-child)::before{content:"";position:absolute;left:8px;right:8px;top:-4px;border-top:1px solid var(--line,#e3e6ec)}
+@keyframes apop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.copyicon{all:unset;cursor:pointer;display:inline-flex;vertical-align:middle;padding:5px;border-radius:7px;color:var(--muted,#64748b)}
+.copyicon:hover,.copyicon:focus-visible{background:rgba(100,116,139,.15);color:inherit}
+.copyicon svg{width:16px;height:16px}
+.vcode{font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em;vertical-align:middle}

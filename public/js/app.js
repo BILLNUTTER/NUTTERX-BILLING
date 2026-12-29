@@ -201,7 +201,7 @@ function paint(html) {
 const repaint = () => { painted = ''; paint(current.local()); };
 
 // is the person in the middle of filling something in?
-const editing = () => !!$('#view [data-dirty]') || document.activeElement?.matches('#view input:not([type=checkbox]):not(.search),#view select,#view textarea');
+const editing = () => !!$('#view [data-dirty], .apop:not([hidden])') || document.activeElement?.matches('#view input:not([type=checkbox]):not(.search),#view select,#view textarea');
 
 // Draw the current page. Background refreshes are silent and never interrupt typing.
 async function draw(silent = false) {
@@ -286,6 +286,25 @@ app.addEventListener('click', (e) => {
   e.preventDefault();
   nav(a.dataset.nav);
 });
+let menuAt = 0;
+function closeMenus(except) {
+  document.querySelectorAll('.apop:not([hidden])').forEach((p) => {
+    const t = p.previousElementSibling;
+    if (except && t === except && !except.dataset.closing) { except.dataset.closing = '1'; return; }
+    p.hidden = true; t.setAttribute('aria-expanded', 'false'); delete t.dataset.closing;
+  });
+}
+function openMenu(t) {
+  const pop = t.nextElementSibling;
+  if (t.dataset.closing) { delete t.dataset.closing; pop.hidden = true; t.setAttribute('aria-expanded', 'false'); return; }
+  pop.hidden = false; t.setAttribute('aria-expanded', 'true'); menuAt = Date.now();
+  const r = t.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.right - w))}px`;
+  pop.style.top = `${r.bottom + h + 12 > innerHeight && r.top > h + 12 ? r.top - h - 6 : r.bottom + 6}px`;
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+window.addEventListener('scroll', (e) => { if (Date.now() - menuAt > 400 && !e.target.closest?.('.apop')) closeMenus(); }, true);
+window.addEventListener('resize', () => closeMenus());
 app.addEventListener('click', async (e) => {
   if (e.target.closest('#out')) return logout();
   if (e.target.closest('#menu')) return $('.shell').classList.toggle('open');
@@ -295,7 +314,11 @@ app.addEventListener('click', async (e) => {
     return location.assign(key ? `/?billing=${encodeURIComponent(key)}#/isps` : '/');
   }
   if ($('.shell.open') && !e.target.closest('.side')) $('.shell').classList.remove('open');
+  const trig = e.target.closest('[data-menu]');
+  closeMenus(trig);
+  if (trig) return openMenu(trig);
   const button = e.target.closest('[data-do]');
+  if (button) closeMenus();
   if (!button || button.classList.contains('busy')) return;
   await busy(button, () => current.actions[button.dataset.do]({ ...button.dataset }));
 });

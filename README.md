@@ -1,4 +1,4 @@
-# NUTTERX BILLING SYSTEM (version 0.18.2)
+# NUTTERX BILLING SYSTEM (version 0.18.4)
 
 Hotspot billing for internet providers using MikroTik routers.
 Node.js + Express + MongoDB backend, plain JavaScript frontend (no build step).
@@ -39,7 +39,7 @@ In the admin portal, create your billing packages and assign them to existing IS
 - [API reference](docs/API.md)
 - [Changelog and roadmap](docs/CHANGELOG.md)
 
-## ISP sign-up, email and WhatsApp (version 0.18.2)
+## ISP sign-up, email and WhatsApp (version 0.18.4)
 - ISPs register at `/register`: company, email, WhatsApp number. A 6-digit code is emailed (SMTP settings in `.env`), they confirm it, then wait.
 - In the admin portal, **Sign-ups** lists confirmed requests. **Approve** creates the ISP, emails the sign-in link plus a link to choose a password, and sends a WhatsApp message. **Reject** emails the reason.
 - **WhatsApp** (admin portal, System): link the sending number with a QR code or a pairing code. The login is stored in MongoDB, so a restart does not need linking again.

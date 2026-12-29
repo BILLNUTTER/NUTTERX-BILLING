@@ -41,8 +41,7 @@ const staffViews = (call, reload) => {
           `<b>${esc(i.name)}</b><br><span class="muted">${esc(i.username)} · ${i.online} / ${i.routers} routers online</span>`,
           `<span class="wrapcell"><a href="${esc(i.link)}">${esc(i.link.replace(/^https?:\/\//, ''))}</a> ${actionButton('Copy', 'copy', { text: i.link })}</span>`, esc(i.planName || '-'), esc(money(i.balance, i.currency)),
           i.active ? badge('active', 'on') : badge('suspended', 'off'),
-          actionButton('Open', 'open', { id: i._id }) + actionButton('Billing', 'billing', { id: i._id }) + actionButton('Edit', 'edit', { id: i._id })
-            + actionButton(i.active ? 'Suspend' : 'Activate', 'toggle', { id: i._id }) + actionButton('Delete', 'remove', { id: i._id }, true),
+          actionMenu([['Open dashboard', 'open', { id: i._id }], ['Billing', 'billing', { id: i._id }], ['Edit', 'edit', { id: i._id }], [i.active ? 'Suspend' : 'Activate', 'toggle', { id: i._id }], ['Delete', 'remove', { id: i._id }, true]]),
         ]), 'No ISPs yet. Create the first one.'), `<span>${searchBox}</span><button data-do="add">New ISP</button>`);
       },
       actions: {
@@ -109,7 +108,7 @@ const staffViews = (call, reload) => {
         return panel('Billing packages: what ISPs pay for this system', table(['Name', 'Monthly fee', 'Hotspot sales', 'Per PPPoE client', 'ISPs', 'New ISPs', ''], plans.map((p) => [
           `<b>${esc(p.name)}</b><br><span class="muted">${esc(p.description)}</span>`, esc(money(p.monthlyFee, p.currency)), `${p.hotspotPercent}%`,
           esc(money(p.pppoeFee, p.currency)), p.isps, p.isDefault ? badge('default', 'on') : '',
-          actionButton('Edit', 'edit', { id: p._id }) + actionButton('Delete', 'remove', { id: p._id }, true),
+          actionMenu([['Edit', 'edit', { id: p._id }], ['Delete', 'remove', { id: p._id }, true]]),
         ]), 'No billing packages yet. Create one, then assign it to ISPs.'), '<button data-do="add">New package</button>')
           + '<div class="card muted">Amounts are worked out per calendar month. Record payments from ISPs → Billing.</div>';
       },

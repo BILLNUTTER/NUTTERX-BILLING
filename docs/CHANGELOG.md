@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.4
+
+- Generate vouchers now suggests 4 codes by default.
+- Unused vouchers are shown in a table with a copy icon in front of each code.
+- Deleting a used voucher only removes the code from the list; a customer online with it stays connected until their package ends (only Disconnect ends it).
+
+## 0.18.3
+
+- Row actions (Edit, Suspend/Resume, Delete, Billing, Open…) now sit in one tidy "Actions" dropdown in ISP clients, active clients, packages and the admin ISPs and billing-packages tables. Delete is shown in red at the bottom.
+- The list does not refresh while a menu is open.
+
 ## 0.18.2
 - WhatsApp: only one connection can be started at a time (two with the same login make WhatsApp end both with "conflict"); a conflict no longer erases the saved login or retries in a loop, and says another copy is using it; sending no longer fails when the connection is down
 
